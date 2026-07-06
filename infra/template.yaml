@@ -1,0 +1,546 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >
+  Text-to-SQL Agent Infrastructure
+  Deploys: S3 Vectors (table metadata KB), ElastiCache Serverless Valkey (semantic cache),
+  Bedrock Knowledge Base, S3 data source bucket, IAM roles, and VPC networking.
+  
+  Author: Gautam Kottur
+  Architecture: Strands Agents SDK + Amazon Bedrock AgentCore
+
+# =============================================================================
+# PARAMETERS
+# =============================================================================
+Parameters:
+  ProjectName:
+    Type: String
+    Default: text-to-sql-agent
+    Description: Project name used as prefix for all resources
+    AllowedPattern: ^[a-z0-9-]+$
+    ConstraintDescription: Must contain only lowercase letters, numbers, and hyphens
+
+  Environment:
+    Type: String
+    Default: dev
+    AllowedValues: [dev, staging, prod]
+    Description: Deployment environment
+
+  VpcId:
+    Type: AWS::EC2::VPC::Id
+    Description: VPC ID for ElastiCache and networking
+
+  SubnetIds:
+    Type: List<AWS::EC2::Subnet::Id>
+    Description: Subnet IDs for ElastiCache (minimum 2, across AZs)
+
+  VpcCidr:
+    Type: String
+    Default: 10.0.0.0/16
+    Description: VPC CIDR range for security group ingress rules
+
+  EmbeddingModelId:
+    Type: String
+    Default: amazon.titan-embed-text-v2:0
+    Description: Bedrock embedding model for Knowledge Base
+    AllowedValues:
+      - amazon.titan-embed-text-v2:0
+      - amazon.titan-embed-text-v1
+      - cohere.embed-english-v3
+      - cohere.embed-multilingual-v3
+
+  EmbeddingDimension:
+    Type: Number
+    Default: 1024
+    Description: Embedding dimension (must match model output)
+    AllowedValues: [256, 384, 512, 1024, 1536]
+
+  CacheMaxMemoryGb:
+    Type: Number
+    Default: 5
+    Description: Maximum memory (GB) for ElastiCache Serverless semantic cache
+    MinValue: 1
+    MaxValue: 100
+
+  # --- Database Engine Selection ---
+  DatabaseEngine:
+    Type: String
+    Default: snowflake
+    AllowedValues: [snowflake, redshift, rds-postgresql, rds-mysql]
+    Description: >
+      Target database engine for SQL execution.
+      snowflake = Snowflake Data Cloud
+      redshift = Amazon Redshift
+      rds-postgresql = Amazon RDS PostgreSQL
+      rds-mysql = Amazon RDS MySQL
+
+  # --- Common Connection Parameters ---
+  DatabaseHost:
+    Type: String
+    Description: >
+      Database connection host/endpoint.
+      Snowflake: account identifier (e.g. xy12345.us-east-1)
+      Redshift: cluster endpoint (e.g. my-cluster.xxxx.us-east-1.redshift.amazonaws.com)
+      RDS: instance endpoint (e.g. mydb.xxxx.us-east-1.rds.amazonaws.com)
+    Default: REPLACE_ME
+
+  DatabasePort:
+    Type: Number
+    Default: 5439
+    Description: >
+      Database port. Defaults: Snowflake=443, Redshift=5439, RDS PostgreSQL=5432, RDS MySQL=3306
+
+  DatabaseName:
+    Type: String
+    Default: analytics_db
+    Description: Database/catalog name
+
+  DatabaseSchema:
+    Type: String
+    Default: public
+    Description: Schema name (default schema for query execution)
+
+  DatabaseUser:
+    Type: String
+    Default: svc_text_to_sql
+    Description: Service account username (should have read-only access)
+
+  # --- Snowflake-specific (ignored for Redshift/RDS) ---
+  SnowflakeWarehouse:
+    Type: String
+    Default: ANALYTICS_WH
+    Description: Snowflake virtual warehouse (only used when DatabaseEngine=snowflake)
+
+  SnowflakeRole:
+    Type: String
+    Default: ANALYST_READONLY
+    Description: Snowflake role (only used when DatabaseEngine=snowflake)
+
+  # --- RDS/Redshift-specific (ignored for Snowflake) ---
+  DatabaseSecurityGroupId:
+    Type: String
+    Default: ""
+    Description: >
+      Security Group ID of the RDS/Redshift cluster (to allow agent access).
+      Leave empty for Snowflake (connects over internet/PrivateLink).
+
+# =============================================================================
+# CONDITIONS
+# =============================================================================
+Conditions:
+  IsSnowflake: !Equals [!Ref DatabaseEngine, snowflake]
+  IsRedshift: !Equals [!Ref DatabaseEngine, redshift]
+  IsRDS: !Or
+    - !Equals [!Ref DatabaseEngine, rds-postgresql]
+    - !Equals [!Ref DatabaseEngine, rds-mysql]
+  HasDatabaseSecurityGroup: !Not [!Equals [!Ref DatabaseSecurityGroupId, ""]]
+
+# =============================================================================
+# RESOURCES
+# =============================================================================
+Resources:
+
+  # ---------------------------------------------------------------------------
+  # S3 DATA SOURCE BUCKET (for raw metadata documents)
+  # ---------------------------------------------------------------------------
+  MetadataSourceBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    Properties:
+      BucketName: !Sub ${ProjectName}-metadata-source-${AWS::AccountId}-${AWS::Region}
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      VersioningConfiguration:
+        Status: Enabled
+      Tags:
+        - Key: Project
+          Value: !Ref ProjectName
+        - Key: Environment
+          Value: !Ref Environment
+
+  # ---------------------------------------------------------------------------
+  # S3 VECTORS - Vector Bucket & Index (for Bedrock Knowledge Base)
+  # ---------------------------------------------------------------------------
+  VectorBucket:
+    Type: AWS::S3Vectors::VectorBucket
+    DeletionPolicy: Retain
+    Properties:
+      VectorBucketName: !Sub ${ProjectName}-vectors-${AWS::AccountId}
+      Tags:
+        - Key: Project
+          Value: !Ref ProjectName
+        - Key: Environment
+          Value: !Ref Environment
+
+  VectorIndex:
+    Type: AWS::S3Vectors::Index
+    Properties:
+      VectorBucketName: !Sub ${ProjectName}-vectors-${AWS::AccountId}
+      IndexName: !Sub ${ProjectName}-table-metadata-index
+      Dimension: !Ref EmbeddingDimension
+      DistanceMetric: cosine
+      DataType: float32
+      Tags:
+        - Key: Project
+          Value: !Ref ProjectName
+        - Key: Environment
+          Value: !Ref Environment
+    DependsOn: VectorBucket
+
+  # ---------------------------------------------------------------------------
+  # IAM ROLE - Bedrock Knowledge Base Service Role
+  # ---------------------------------------------------------------------------
+  KnowledgeBaseRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub ${ProjectName}-kb-role-${AWS::Region}
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: bedrock.amazonaws.com
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+      Policies:
+        - PolicyName: BedrockKnowledgeBasePolicy
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              # Bedrock model invocation (for embeddings)
+              - Effect: Allow
+                Action:
+                  - bedrock:InvokeModel
+                Resource:
+                  - !Sub arn:aws:bedrock:${AWS::Region}::foundation-model/${EmbeddingModelId}
+              # S3 source bucket read access
+              - Effect: Allow
+                Action:
+                  - s3:GetObject
+                  - s3:ListBucket
+                Resource:
+                  - !GetAtt MetadataSourceBucket.Arn
+                  - !Sub ${MetadataSourceBucket.Arn}/*
+              # S3 Vectors write access
+              - Effect: Allow
+                Action:
+                  - s3vectors:CreateVector
+                  - s3vectors:PutVector
+                  - s3vectors:GetVector
+                  - s3vectors:DeleteVector
+                  - s3vectors:ListVectors
+                  - s3vectors:QueryVectors
+                Resource:
+                  - !GetAtt VectorBucket.VectorBucketArn
+                  - !Sub ${VectorBucket.VectorBucketArn}/*
+      Tags:
+        - Key: Project
+          Value: !Ref ProjectName
+        - Key: Environment
+          Value: !Ref Environment
+
+  # ---------------------------------------------------------------------------
+  # BEDROCK KNOWLEDGE BASE (with S3 Vectors storage)
+  # ---------------------------------------------------------------------------
+  TableMetadataKnowledgeBase:
+    Type: AWS::Bedrock::KnowledgeBase
+    Properties:
+      Name: !Sub ${ProjectName}-table-metadata-kb
+      Description: >
+        Knowledge Base containing table schemas, column descriptions, sample values,
+        and business glossary for Text-to-SQL generation.
+      RoleArn: !GetAtt KnowledgeBaseRole.Arn
+      KnowledgeBaseConfiguration:
+        Type: VECTOR
+        VectorKnowledgeBaseConfiguration:
+          EmbeddingModelArn: !Sub arn:aws:bedrock:${AWS::Region}::foundation-model/${EmbeddingModelId}
+          EmbeddingModelConfiguration:
+            BedrockEmbeddingModelConfiguration:
+              Dimensions: !Ref EmbeddingDimension
+      StorageConfiguration:
+        Type: S3_VECTORS
+        S3VectorsConfiguration:
+          VectorBucketArn: !GetAtt VectorBucket.VectorBucketArn
+          IndexName: !Sub ${ProjectName}-table-metadata-index
+          IndexArn: !GetAtt VectorIndex.IndexArn
+      Tags:
+        Project: !Ref ProjectName
+        Environment: !Ref Environment
+    DependsOn:
+      - VectorIndex
+      - KnowledgeBaseRole
+
+  # ---------------------------------------------------------------------------
+  # BEDROCK KNOWLEDGE BASE - Data Source (S3 bucket with metadata docs)
+  # ---------------------------------------------------------------------------
+  MetadataDataSource:
+    Type: AWS::Bedrock::DataSource
+    Properties:
+      KnowledgeBaseId: !GetAtt TableMetadataKnowledgeBase.KnowledgeBaseId
+      Name: !Sub ${ProjectName}-metadata-source
+      Description: Table schemas, column descriptions, business glossary documents
+      DataSourceConfiguration:
+        Type: S3
+        S3Configuration:
+          BucketArn: !GetAtt MetadataSourceBucket.Arn
+      VectorIngestionConfiguration:
+        ChunkingConfiguration:
+          ChunkingStrategy: FIXED_SIZE
+          FixedSizeChunkingConfiguration:
+            MaxTokens: 512
+            OverlapPercentage: 20
+    DependsOn: TableMetadataKnowledgeBase
+
+  # ---------------------------------------------------------------------------
+  # ELASTICACHE SERVERLESS (Valkey) - Semantic Cache
+  # ---------------------------------------------------------------------------
+  CacheSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Security group for Text-to-SQL semantic cache (ElastiCache Valkey)
+      GroupName: !Sub ${ProjectName}-cache-sg
+      VpcId: !Ref VpcId
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 6379
+          ToPort: 6379
+          Description: Valkey access from within VPC
+          CidrIp: !Ref VpcCidr
+      Tags:
+        - Key: Name
+          Value: !Sub ${ProjectName}-cache-sg
+        - Key: Project
+          Value: !Ref ProjectName
+        - Key: Environment
+          Value: !Ref Environment
+
+  # ---------------------------------------------------------------------------
+  # SECURITY GROUP INGRESS - Allow Agent to reach RDS/Redshift (conditional)
+  # ---------------------------------------------------------------------------
+  DatabaseIngress:
+    Type: AWS::EC2::SecurityGroupIngress
+    Condition: HasDatabaseSecurityGroup
+    Properties:
+      GroupId: !Ref DatabaseSecurityGroupId
+      IpProtocol: tcp
+      FromPort: !Ref DatabasePort
+      ToPort: !Ref DatabasePort
+      SourceSecurityGroupId: !Ref CacheSecurityGroup
+      Description: Allow Text-to-SQL agent to connect to database
+
+  SemanticCache:
+    Type: AWS::ElastiCache::ServerlessCache
+    Properties:
+      ServerlessCacheName: !Sub ${ProjectName}-semantic-cache
+      Engine: valkey
+      MajorEngineVersion: "8"
+      Description: Semantic cache for frequently asked Text-to-SQL queries
+      SecurityGroupIds:
+        - !Ref CacheSecurityGroup
+      SubnetIds: !Ref SubnetIds
+      CacheUsageLimits:
+        DataStorage:
+          Maximum: !Ref CacheMaxMemoryGb
+          Unit: GB
+        ECPUPerSecond:
+          Maximum: 5000
+      SnapshotRetentionLimit: 7
+      Tags:
+        - Key: Project
+          Value: !Ref ProjectName
+        - Key: Environment
+          Value: !Ref Environment
+
+  # ---------------------------------------------------------------------------
+  # SECRETS MANAGER - Database Connection Configuration
+  # ---------------------------------------------------------------------------
+  DatabaseConnectionConfig:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Name: !Sub ${ProjectName}/database-connection
+      Description: !Sub Database connection config for Text-to-SQL agent (${DatabaseEngine}, read-only)
+      GenerateSecretString:
+        SecretStringTemplate: !Sub |
+          {
+            "engine": "${DatabaseEngine}",
+            "host": "${DatabaseHost}",
+            "port": ${DatabasePort},
+            "database": "${DatabaseName}",
+            "schema": "${DatabaseSchema}",
+            "user": "${DatabaseUser}",
+            "snowflake_warehouse": "${SnowflakeWarehouse}",
+            "snowflake_role": "${SnowflakeRole}"
+          }
+        GenerateStringKey: "db_access_key"
+        PasswordLength: 32
+        ExcludeCharacters: '"@/\'
+      Tags:
+        - Key: Project
+          Value: !Ref ProjectName
+        - Key: Environment
+          Value: !Ref Environment
+        - Key: DatabaseEngine
+          Value: !Ref DatabaseEngine
+
+  # ---------------------------------------------------------------------------
+  # IAM ROLE - Agent Execution Role (for AgentCore Runtime / Lambda)
+  # ---------------------------------------------------------------------------
+  AgentExecutionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub ${ProjectName}-agent-execution-role-${AWS::Region}
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service:
+                - lambda.amazonaws.com
+                - bedrock.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole
+      Policies:
+        - PolicyName: AgentBedrockAccess
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              # Invoke Bedrock models (SQL generation + embeddings)
+              - Effect: Allow
+                Action:
+                  - bedrock:InvokeModel
+                  - bedrock:InvokeModelWithResponseStream
+                Resource:
+                  - !Sub arn:aws:bedrock:${AWS::Region}::foundation-model/anthropic.claude-sonnet-4-20250514-v1:0
+                  - !Sub arn:aws:bedrock:${AWS::Region}::foundation-model/${EmbeddingModelId}
+              # Retrieve from Knowledge Base
+              - Effect: Allow
+                Action:
+                  - bedrock:Retrieve
+                  - bedrock:RetrieveAndGenerate
+                Resource:
+                  - !GetAtt TableMetadataKnowledgeBase.KnowledgeBaseArn
+              # ElastiCache access (semantic cache)
+              - Effect: Allow
+                Action:
+                  - elasticache:Connect
+                Resource:
+                  - !Sub arn:aws:elasticache:${AWS::Region}:${AWS::AccountId}:serverlesscache:${ProjectName}-semantic-cache
+              # CloudWatch Logs
+              - Effect: Allow
+                Action:
+                  - logs:CreateLogGroup
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource:
+                  - !Sub arn:aws:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/${ProjectName}/*
+        - PolicyName: AgentSecretsAccess
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              # Secrets Manager for database credentials
+              - Effect: Allow
+                Action:
+                  - secretsmanager:GetSecretValue
+                Resource:
+                  - !Ref DatabaseConnectionConfig
+      Tags:
+        - Key: Project
+          Value: !Ref ProjectName
+        - Key: Environment
+          Value: !Ref Environment
+
+  # ---------------------------------------------------------------------------
+  # CLOUDWATCH LOG GROUP - Agent Observability
+  # ---------------------------------------------------------------------------
+  AgentLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/${ProjectName}/agent-traces
+      RetentionInDays: 90
+      Tags:
+        - Key: Project
+          Value: !Ref ProjectName
+        - Key: Environment
+          Value: !Ref Environment
+
+# =============================================================================
+# OUTPUTS
+# =============================================================================
+Outputs:
+  KnowledgeBaseId:
+    Description: Bedrock Knowledge Base ID (use in agent configuration)
+    Value: !GetAtt TableMetadataKnowledgeBase.KnowledgeBaseId
+    Export:
+      Name: !Sub ${ProjectName}-kb-id
+
+  KnowledgeBaseArn:
+    Description: Bedrock Knowledge Base ARN
+    Value: !GetAtt TableMetadataKnowledgeBase.KnowledgeBaseArn
+
+  MetadataSourceBucketName:
+    Description: S3 bucket for uploading table metadata documents (DDL, glossary, etc.)
+    Value: !Ref MetadataSourceBucket
+    Export:
+      Name: !Sub ${ProjectName}-metadata-bucket
+
+  VectorBucketArn:
+    Description: S3 Vectors bucket ARN
+    Value: !GetAtt VectorBucket.VectorBucketArn
+
+  VectorIndexArn:
+    Description: S3 Vectors index ARN
+    Value: !GetAtt VectorIndex.IndexArn
+
+  SemanticCacheEndpoint:
+    Description: ElastiCache Serverless (Valkey) endpoint for semantic cache
+    Value: !GetAtt SemanticCache.Endpoint.Address
+    Export:
+      Name: !Sub ${ProjectName}-cache-endpoint
+
+  SemanticCachePort:
+    Description: ElastiCache port
+    Value: !GetAtt SemanticCache.Endpoint.Port
+
+  AgentExecutionRoleArn:
+    Description: IAM role ARN for agent execution (use in AgentCore Runtime or Lambda config)
+    Value: !GetAtt AgentExecutionRole.Arn
+    Export:
+      Name: !Sub ${ProjectName}-agent-role-arn
+
+  DatabaseSecretArn:
+    Description: Secrets Manager ARN for database connection credentials
+    Value: !Ref DatabaseConnectionConfig
+    Export:
+      Name: !Sub ${ProjectName}-db-secret-arn
+
+  DatabaseEngineOutput:
+    Description: Selected database engine
+    Value: !Ref DatabaseEngine
+
+  AgentLogGroupName:
+    Description: CloudWatch Log Group for agent traces
+    Value: !Ref AgentLogGroup
+
+  # --- Quick-start deployment command ---
+  DeployCommand:
+    Description: CLI command to deploy this stack
+    Value: !Sub >
+      aws cloudformation deploy
+      --template-file text-to-sql-agent-infra.yaml
+      --stack-name ${ProjectName}-${Environment}
+      --parameter-overrides
+        VpcId=vpc-XXXXX
+        SubnetIds=subnet-XXXXX,subnet-YYYYY
+        DatabaseEngine=snowflake
+        DatabaseHost=your-account.us-east-1
+        DatabaseName=analytics_db
+      --capabilities CAPABILITY_NAMED_IAM
+      --region ${AWS::Region}

@@ -1,0 +1,19 @@
+# Core
+strands-agents>=0.1.0
+boto3>=1.34.0
+
+# Database connectors
+snowflake-connector-python>=3.6.0
+redshift-connector>=2.1.0
+psycopg2-binary>=2.9.9
+pymysql>=1.1.0
+
+# Caching
+redis>=5.0.0
+numpy>=1.26.0
+
+# Utilities
+pydantic>=2.5.0
+python-dotenv>=1.0.0
+structlog>=23.2.0
+tenacity>=8.2.0

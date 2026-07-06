@@ -1,0 +1,62 @@
+{
+  "questions": [
+    {
+      "id": "q001",
+      "question": "What was total revenue last month?",
+      "expected_tables": ["orders"],
+      "expected_aggregation": "SUM",
+      "category": "revenue"
+    },
+    {
+      "id": "q002",
+      "question": "How many active customers do we have?",
+      "expected_tables": ["customers"],
+      "expected_filter": "is_active = TRUE",
+      "category": "customers"
+    },
+    {
+      "id": "q003",
+      "question": "Show me top 10 products by revenue",
+      "expected_tables": ["orders", "order_items", "products"],
+      "expected_aggregation": "SUM",
+      "expected_limit": 10,
+      "category": "products"
+    },
+    {
+      "id": "q004",
+      "question": "Daily order count for the past week",
+      "expected_tables": ["orders"],
+      "expected_aggregation": "COUNT",
+      "category": "trends"
+    },
+    {
+      "id": "q005",
+      "question": "Which products are low on stock?",
+      "expected_tables": ["products"],
+      "expected_filter": "inventory_qty < 10",
+      "category": "inventory"
+    },
+    {
+      "id": "q006",
+      "question": "Average order value by sales channel",
+      "expected_tables": ["orders"],
+      "expected_aggregation": "AVG",
+      "expected_group_by": "channel",
+      "category": "revenue"
+    },
+    {
+      "id": "q007",
+      "question": "Revenue YTD compared to last year",
+      "expected_tables": ["orders"],
+      "expected_aggregation": "SUM",
+      "category": "trends"
+    },
+    {
+      "id": "q008",
+      "question": "Customers who haven't ordered in 90 days",
+      "expected_tables": ["customers"],
+      "expected_filter": "last_order_date",
+      "category": "churn"
+    }
+  ]
+}

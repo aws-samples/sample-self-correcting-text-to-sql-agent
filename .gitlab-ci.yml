@@ -1,0 +1,157 @@
+stages:
+  - lint
+  - test
+  - build
+  - deploy-dev
+  - integration
+  - deploy-staging
+  - deploy-prod
+
+variables:
+  AWS_DEFAULT_REGION: us-east-1
+  PROJECT_NAME: text-to-sql-agent
+  PYTHON_VERSION: "3.11"
+  ECR_REPO: ${AWS_ACCOUNT_ID}.dkr.ecr.${AWS_DEFAULT_REGION}.amazonaws.com/${PROJECT_NAME}
+
+# =============================================================================
+# LINT
+# =============================================================================
+lint:code:
+  stage: lint
+  image: python:${PYTHON_VERSION}-slim
+  script:
+    - pip install ruff
+    - ruff check src/ tests/
+    - ruff format --check src/ tests/
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+
+lint:cloudformation:
+  stage: lint
+  image: python:${PYTHON_VERSION}-slim
+  script:
+    - pip install cfn-lint
+    - cfn-lint infra/template.yaml
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+
+# =============================================================================
+# TEST
+# =============================================================================
+test:unit:
+  stage: test
+  image: python:${PYTHON_VERSION}-slim
+  script:
+    - pip install -r requirements.txt
+    - pip install pytest pytest-cov moto
+    - pytest tests/unit/ -v --cov=src --cov-report=term-missing --cov-fail-under=80
+  artifacts:
+    reports:
+      coverage_report:
+        coverage_format: cobertura
+        path: coverage.xml
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+
+# =============================================================================
+# BUILD
+# =============================================================================
+build:docker:
+  stage: build
+  image: docker:24-dind
+  services:
+    - docker:24-dind
+  before_script:
+    - apk add --no-cache aws-cli
+    - aws ecr get-login-password --region $AWS_DEFAULT_REGION | docker login --username AWS --password-stdin $ECR_REPO
+  script:
+    - docker build -t ${ECR_REPO}:${CI_COMMIT_SHORT_SHA} -t ${ECR_REPO}:latest .
+    - docker push ${ECR_REPO}:${CI_COMMIT_SHORT_SHA}
+    - docker push ${ECR_REPO}:latest
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+
+# =============================================================================
+# DEPLOY DEV
+# =============================================================================
+deploy:dev:
+  stage: deploy-dev
+  image: amazon/aws-cli:latest
+  script:
+    - |
+      aws cloudformation deploy \
+        --template-file infra/template.yaml \
+        --stack-name ${PROJECT_NAME}-dev \
+        --parameter-overrides file://infra/parameters/dev.json \
+        --capabilities CAPABILITY_NAMED_IAM \
+        --no-fail-on-empty-changeset
+    - ./scripts/sync_metadata.sh dev
+  environment:
+    name: dev
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+
+# =============================================================================
+# INTEGRATION TESTS
+# =============================================================================
+test:integration:
+  stage: integration
+  image: python:${PYTHON_VERSION}-slim
+  script:
+    - pip install -r requirements.txt
+    - pip install pytest
+    - pytest tests/integration/ -v --timeout=120
+  needs:
+    - deploy:dev
+  environment:
+    name: dev
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+
+# =============================================================================
+# DEPLOY STAGING
+# =============================================================================
+deploy:staging:
+  stage: deploy-staging
+  image: amazon/aws-cli:latest
+  script:
+    - |
+      aws cloudformation deploy \
+        --template-file infra/template.yaml \
+        --stack-name ${PROJECT_NAME}-staging \
+        --parameter-overrides file://infra/parameters/staging.json \
+        --capabilities CAPABILITY_NAMED_IAM \
+        --no-fail-on-empty-changeset
+    - ./scripts/sync_metadata.sh staging
+  needs:
+    - test:integration
+  environment:
+    name: staging
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+
+# =============================================================================
+# DEPLOY PROD (manual gate)
+# =============================================================================
+deploy:prod:
+  stage: deploy-prod
+  image: amazon/aws-cli:latest
+  script:
+    - |
+      aws cloudformation deploy \
+        --template-file infra/template.yaml \
+        --stack-name ${PROJECT_NAME}-prod \
+        --parameter-overrides file://infra/parameters/prod.json \
+        --capabilities CAPABILITY_NAMED_IAM \
+        --no-fail-on-empty-changeset
+    - ./scripts/sync_metadata.sh prod
+  needs:
+    - deploy:staging
+  environment:
+    name: production
+  when: manual
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
