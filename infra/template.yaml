@@ -144,6 +144,11 @@ Resources:
   AccessLogBucket:
     Type: AWS::S3::Bucket
     DeletionPolicy: Retain
+    Metadata:
+      cfn_nag:
+        rules_to_suppress:
+          - id: W35
+            reason: This IS the access log bucket - enabling logging on it would create an infinite loop
     Properties:
       BucketName: !Sub ${ProjectName}-access-logs-${AWS::AccountId}-${AWS::Region}
       BucketEncryption:
@@ -155,11 +160,14 @@ Resources:
         BlockPublicPolicy: true
         IgnorePublicAcls: true
         RestrictPublicBuckets: true
+      VersioningConfiguration:
+        Status: Enabled
       LifecycleConfiguration:
         Rules:
           - Id: ExpireOldLogs
             Status: Enabled
             ExpirationInDays: 90
+      AccessControl: LogDeliveryWrite
 
   MetadataSourceBucket:
     Type: AWS::S3::Bucket
