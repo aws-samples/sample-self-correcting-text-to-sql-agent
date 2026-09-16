@@ -27,8 +27,10 @@ class RedshiftConnector(BaseConnector):
             user=credentials["user"],
             password=credentials.get("password", credentials.get("db_access_key", "")),
         )
-        # Set search path to the configured schema
+        # Set search path to the configured schema (validated to prevent SQL injection)
         schema = credentials.get("schema", "public")
+        if not re.match(r"^[a-zA-Z_][a-zA-Z0-9_]*$", schema):
+            raise ValueError(f"Invalid schema name: {schema}")
         with self._conn.cursor() as cur:
             cur.execute(f"SET search_path TO {schema}")
         logger.info("redshift_connected", database=credentials["database"], schema=schema)

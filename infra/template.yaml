@@ -142,6 +142,7 @@ Resources:
   # S3 DATA SOURCE BUCKET (for raw metadata documents)
   # ---------------------------------------------------------------------------
   MetadataSourceBucket:
+    # checkov:skip=CKV_AWS_18:Access logging omitted for sample code simplicity. Enable in production per AWS best practices.
     Type: AWS::S3::Bucket
     DeletionPolicy: Retain
     Properties:
@@ -362,6 +363,7 @@ Resources:
   # SECRETS MANAGER - Database Connection Configuration
   # ---------------------------------------------------------------------------
   DatabaseConnectionConfig:
+    # checkov:skip=CKV_AWS_149:Sample uses AWS-managed encryption. Production deployments should use a customer-managed KMS key.
     Type: AWS::SecretsManager::Secret
     Properties:
       Name: !Sub ${ProjectName}/database-connection
