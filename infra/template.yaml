@@ -144,11 +144,6 @@ Resources:
   AccessLogBucket:
     Type: AWS::S3::Bucket
     DeletionPolicy: Retain
-    Metadata:
-      cfn_nag:
-        rules_to_suppress:
-          - id: W35
-            reason: This IS the access log bucket - enabling logging on it would create an infinite loop
     Properties:
       BucketName: !Sub ${ProjectName}-access-logs-${AWS::AccountId}-${AWS::Region}
       BucketEncryption:
@@ -162,12 +157,14 @@ Resources:
         RestrictPublicBuckets: true
       VersioningConfiguration:
         Status: Enabled
+      LoggingConfiguration:
+        DestinationBucketName: !Sub ${ProjectName}-access-logs-${AWS::AccountId}-${AWS::Region}
+        LogFilePrefix: self-logs/
       LifecycleConfiguration:
         Rules:
           - Id: ExpireOldLogs
             Status: Enabled
             ExpirationInDays: 90
-      AccessControl: LogDeliveryWrite
 
   MetadataSourceBucket:
     Type: AWS::S3::Bucket
@@ -400,12 +397,39 @@ Resources:
       KeyPolicy:
         Version: '2012-10-17'
         Statement:
-          - Sid: AllowRootAccountAccess
+          - Sid: AllowRootKeyAdministration
             Effect: Allow
             Principal:
               AWS: !Sub arn:aws:iam::${AWS::AccountId}:root
-            Action: kms:*
+            Action:
+              - kms:Create*
+              - kms:Describe*
+              - kms:Enable*
+              - kms:List*
+              - kms:Put*
+              - kms:Update*
+              - kms:Revoke*
+              - kms:Disable*
+              - kms:Get*
+              - kms:TagResource
+              - kms:UntagResource
+              - kms:ScheduleKeyDeletion
+              - kms:CancelKeyDeletion
             Resource: '*'
+          - Sid: AllowSecretsManagerUse
+            Effect: Allow
+            Principal:
+              AWS: !Sub arn:aws:iam::${AWS::AccountId}:root
+            Action:
+              - kms:Encrypt
+              - kms:Decrypt
+              - kms:ReEncrypt*
+              - kms:GenerateDataKey*
+              - kms:DescribeKey
+            Resource: '*'
+            Condition:
+              StringEquals:
+                kms:ViaService: !Sub secretsmanager.${AWS::Region}.amazonaws.com
 
   SecretsEncryptionKeyAlias:
     Type: AWS::KMS::Alias
