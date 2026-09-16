@@ -141,8 +141,27 @@ Resources:
   # ---------------------------------------------------------------------------
   # S3 DATA SOURCE BUCKET (for raw metadata documents)
   # ---------------------------------------------------------------------------
+  AccessLogBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    Properties:
+      BucketName: !Sub ${ProjectName}-access-logs-${AWS::AccountId}-${AWS::Region}
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      LifecycleConfiguration:
+        Rules:
+          - Id: ExpireOldLogs
+            Status: Enabled
+            ExpirationInDays: 90
+
   MetadataSourceBucket:
-    # checkov:skip=CKV_AWS_18:Access logging omitted for sample code simplicity. Enable in production per AWS best practices.
     Type: AWS::S3::Bucket
     DeletionPolicy: Retain
     Properties:
@@ -158,6 +177,9 @@ Resources:
         RestrictPublicBuckets: true
       VersioningConfiguration:
         Status: Enabled
+      LoggingConfiguration:
+        DestinationBucketName: !Ref AccessLogBucket
+        LogFilePrefix: !Sub ${ProjectName}-metadata-logs/
       Tags:
         - Key: Project
           Value: !Ref ProjectName
@@ -362,12 +384,33 @@ Resources:
   # ---------------------------------------------------------------------------
   # SECRETS MANAGER - Database Connection Configuration
   # ---------------------------------------------------------------------------
+  SecretsEncryptionKey:
+    Type: AWS::KMS::Key
+    Properties:
+      Description: !Sub CMK for ${ProjectName} Secrets Manager encryption
+      EnableKeyRotation: true
+      KeyPolicy:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: AllowRootAccountAccess
+            Effect: Allow
+            Principal:
+              AWS: !Sub arn:aws:iam::${AWS::AccountId}:root
+            Action: kms:*
+            Resource: '*'
+
+  SecretsEncryptionKeyAlias:
+    Type: AWS::KMS::Alias
+    Properties:
+      AliasName: !Sub alias/${ProjectName}-secrets-key
+      TargetKeyId: !Ref SecretsEncryptionKey
+
   DatabaseConnectionConfig:
-    # checkov:skip=CKV_AWS_149:Sample uses AWS-managed encryption. Production deployments should use a customer-managed KMS key.
     Type: AWS::SecretsManager::Secret
     Properties:
       Name: !Sub ${ProjectName}/database-connection
       Description: !Sub Database connection config for Text-to-SQL agent (${DatabaseEngine}, read-only)
+      KmsKeyId: !Ref SecretsEncryptionKey
       GenerateSecretString:
         SecretStringTemplate: !Sub |
           {
