@@ -1,0 +1,18 @@
+{
+  "Parameters": [
+    { "ParameterKey": "ProjectName", "ParameterValue": "text-to-sql-agent" },
+    { "ParameterKey": "Environment", "ParameterValue": "staging" },
+    { "ParameterKey": "VpcId", "ParameterValue": "vpc-REPLACE_ME" },
+    { "ParameterKey": "SubnetIds", "ParameterValue": "subnet-REPLACE_ME_1,subnet-REPLACE_ME_2" },
+    { "ParameterKey": "VpcCidr", "ParameterValue": "10.0.0.0/16" },
+    { "ParameterKey": "DatabaseEngine", "ParameterValue": "snowflake" },
+    { "ParameterKey": "DatabaseHost", "ParameterValue": "your-account.us-east-1" },
+    { "ParameterKey": "DatabasePort", "ParameterValue": "443" },
+    { "ParameterKey": "DatabaseName", "ParameterValue": "analytics_db" },
+    { "ParameterKey": "DatabaseSchema", "ParameterValue": "public" },
+    { "ParameterKey": "DatabaseUser", "ParameterValue": "svc_text_to_sql" },
+    { "ParameterKey": "EmbeddingModelId", "ParameterValue": "amazon.titan-embed-text-v2:0" },
+    { "ParameterKey": "EmbeddingDimension", "ParameterValue": "1024" },
+    { "ParameterKey": "CacheMaxMemoryGb", "ParameterValue": "10" }
+  ]
+}

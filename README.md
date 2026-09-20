@@ -38,6 +38,7 @@ self-correcting-text-to-sql-agent-with-strands/
 │   ├── template.yaml              # CloudFormation (parameterized DB engine)
 │   └── parameters/
 │       ├── dev.json
+│       ├── staging.json
 │       └── prod.json
 │
 ├── src/                            # Agent source code
@@ -75,7 +76,6 @@ self-correcting-text-to-sql-agent-with-strands/
 │   ├── supported_databases.md
 │   └── observability.md
 │
-├── .gitlab-ci.yml                  # CI/CD: lint → test → build → deploy
 ├── Dockerfile
 ├── Makefile
 ├── requirements.txt
@@ -87,30 +87,69 @@ self-correcting-text-to-sql-agent-with-strands/
 
 ### Prerequisites
 
-- AWS CLI configured with appropriate credentials
+- AWS CLI v2 configured with credentials (`aws sts get-caller-identity` should succeed)
 - Python 3.11+
 - Docker (for AgentCore Runtime deployment)
-- Access to Amazon Bedrock (Claude Sonnet 4 + Titan Embeddings V2)
+- `jq` (used by the `make deploy-*` targets)
+- **Amazon Bedrock model access enabled** in your region for `anthropic.claude-sonnet-4-20250514-v1:0` and `amazon.titan-embed-text-v2:0` (Bedrock console → *Model access*). Knowledge Base creation fails without this.
+- A **region that supports Amazon S3 Vectors** (e.g. `us-east-1`)
+- An existing **VPC with at least 2 subnets in different AZs** (required by ElastiCache Serverless)
 - A target database (Snowflake, Redshift, or RDS)
 
-### 1. Deploy Infrastructure
+> **Full walkthrough:** see [docs/deployment.md](docs/deployment.md) for detailed, copy-paste steps including VPC/subnet discovery, setting the DB password, and teardown. The condensed version is below.
+
+### 1. Edit the parameter file
+
+`infra/parameters/dev.json` ships with placeholders. Replace at minimum `VpcId`, `SubnetIds`, `VpcCidr` (must match your VPC's real CIDR), and the `Database*` values.
+
+### 2. Deploy Infrastructure
+
+> `aws cloudformation deploy` does **not** accept `--parameter-overrides file://...`. Use `make` (which converts the JSON to `Key=Value` for you) or pass inline overrides.
 
 ```bash
-cd infra/
-aws cloudformation deploy \
-  --template-file template.yaml \
-  --stack-name text-to-sql-agent-dev \
-  --parameter-overrides file://parameters/dev.json \
-  --capabilities CAPABILITY_NAMED_IAM
+# Easiest: uses infra/parameters/dev.json
+make deploy-dev AWS_PROFILE=myprofile AWS_REGION=us-east-1
 ```
 
-### 2. Upload Table Metadata
+Or without make, passing parameters inline:
+
+```bash
+aws cloudformation deploy \
+  --template-file infra/template.yaml \
+  --stack-name text-to-sql-agent-dev \
+  --parameter-overrides \
+    VpcId=vpc-XXXX SubnetIds=subnet-AAAA,subnet-BBBB VpcCidr=172.31.0.0/16 \
+    DatabaseEngine=snowflake DatabaseHost=your-real-host DatabasePort=443 \
+    DatabaseName=analytics_db DatabaseSchema=public DatabaseUser=svc_text_to_sql \
+  --capabilities CAPABILITY_NAMED_IAM \
+  --profile myprofile --region us-east-1
+```
+
+Wait for `CREATE_COMPLETE`, then read the outputs:
+
+```bash
+aws cloudformation describe-stacks --stack-name text-to-sql-agent-dev \
+  --query "Stacks[0].Outputs" --output table --profile myprofile --region us-east-1
+```
+
+### 3. Set the real database password
+
+The stack creates the DB secret with connection details but an auto-generated password. Overwrite it with your real credentials:
+
+```bash
+aws secretsmanager put-secret-value \
+  --secret-id "text-to-sql-agent/database-connection" \
+  --secret-string '{"engine":"snowflake","host":"YOUR_HOST","port":443,"database":"analytics_db","schema":"public","user":"svc_text_to_sql","password":"YOUR_REAL_PASSWORD"}' \
+  --profile myprofile --region us-east-1
+```
+
+### 4. Upload Table Metadata
 
 ```bash
 ./scripts/sync_metadata.sh dev
 ```
 
-### 3. Configure Environment
+### 5. Configure Environment
 
 ```bash
 cp .env.example .env
@@ -118,19 +157,27 @@ cp .env.example .env
 #   KNOWLEDGE_BASE_ID, CACHE_ENDPOINT, DB_SECRET_ARN
 ```
 
-### 4. Run Agent Locally
+### 6. Run Agent Locally
 
 ```bash
 pip install -r requirements.txt
 python -m src.agent
 ```
 
-### 5. Deploy to AgentCore Runtime
+### 7. Deploy to AgentCore Runtime
 
 ```bash
 docker build -t text-to-sql-agent .
 # Push to ECR and deploy via AgentCore Runtime
 ```
+
+### Teardown
+
+```bash
+aws cloudformation delete-stack --stack-name text-to-sql-agent-dev --profile myprofile --region us-east-1
+```
+
+> The S3 buckets and KMS key use `DeletionPolicy: Retain`, so they survive stack deletion. Delete them manually for a full cleanup, otherwise a re-deploy with the same names will hit conflicts. See [docs/deployment.md](docs/deployment.md#teardown--cleanup) for details.
 
 ## Supported Databases
 
@@ -165,14 +212,15 @@ Switch engines by changing the `DatabaseEngine` CloudFormation parameter — no 
 
 ## CI/CD Pipeline
 
-The `.gitlab-ci.yml` pipeline:
-1. **lint** — `ruff` (Python) + `cfn-lint` (CloudFormation)
-2. **test** — Unit tests with 80% coverage gate
-3. **build** — Docker image → ECR
-4. **deploy-dev** — Auto-deploy on merge to `main`
-5. **integration** — E2E tests against dev
-6. **deploy-staging** — Auto after integration passes
-7. **deploy-prod** — Manual approval gate
+A CI/CD pipeline is not included in this repository. The intended flow, reproducible with the `make` targets, is:
+
+1. **lint** — `make lint` (`ruff` + `cfn-lint`)
+2. **test** — `make test` (unit tests with coverage)
+3. **build** — `make docker` (Docker image → ECR)
+4. **deploy-dev** — `make deploy-dev`
+5. **integration** — `make test-integration` against dev
+6. **deploy-staging** — `make deploy-staging`
+7. **deploy-prod** — `make deploy-prod` (gate behind manual approval)
 
 ## Benchmarks
 
@@ -185,6 +233,7 @@ The `.gitlab-ci.yml` pipeline:
 
 ## Documentation
 
+- [Deployment](docs/deployment.md) — step-by-step deploy to your own AWS account, plus troubleshooting
 - [Architecture](docs/architecture.md) — detailed data flow and design rationale
 - [Adding Tables](docs/adding_tables.md) — onboard new tables to the Knowledge Base
 - [Supported Databases](docs/supported_databases.md) — engine-specific notes and limitations
