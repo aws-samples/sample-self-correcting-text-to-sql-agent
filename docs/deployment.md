@@ -23,9 +23,10 @@ Install / confirm on your machine:
 | Requirement | Check |
 |---|---|
 | AWS CLI v2 | `aws --version` |
-| Python 3.11+ | `python --version` |
-| `jq` (used by `make deploy-*`) | `jq --version` |
+| Python 3.11+ (runs the cross-platform deploy helper) | `python --version` |
 | Docker (only for AgentCore Runtime) | `docker --version` |
+
+The deploy helper `scripts/deploy.py` is pure Python and needs no extra tools (no `jq`, no `make`). It works identically on macOS, Linux, and Windows.
 
 In your AWS account:
 
@@ -94,15 +95,23 @@ Open `infra/parameters/dev.json` and replace the placeholders:
 
 ## 5. Deploy the stack
 
-> **Important:** `aws cloudformation deploy` does **not** accept `--parameter-overrides file://parameters/dev.json`. That `file://` form only works with `create-stack`/`update-stack`. Use `make` (which converts the JSON to `Key=Value` for you) or pass inline overrides.
+> **Important:** `aws cloudformation deploy` does **not** accept `--parameter-overrides file://parameters/dev.json`. That `file://` form only works with `create-stack`/`update-stack`. Use the Python helper (which converts the JSON for you) or pass inline overrides.
 
-**Option A — `make` (reads `infra/parameters/dev.json`):**
+**Option A — Python helper (recommended; macOS/Linux/Windows):**
+
+```bash
+python scripts/deploy.py --env dev --profile myprofile --region us-east-1
+```
+
+It reads `infra/parameters/dev.json`, warns if any value still contains `REPLACE_ME`, and runs the deploy. Add `--dry-run` to preview the exact `aws` command without executing it.
+
+**Option B — `make` (macOS/Linux):**
 
 ```bash
 make deploy-dev AWS_PROFILE=myprofile AWS_REGION=us-east-1
 ```
 
-**Option B — inline overrides:**
+**Option C — raw AWS CLI with inline overrides:**
 
 ```bash
 aws cloudformation deploy \
@@ -161,7 +170,11 @@ Adjust the JSON keys to match your engine (e.g. add `snowflake_warehouse` / `sno
 ./scripts/sync_metadata.sh dev
 ```
 
-This uploads `metadata/` to the source bucket and starts a Bedrock ingestion job. Monitor with:
+This uploads `metadata/` to the source bucket and starts a Bedrock ingestion job.
+
+> **Windows:** `sync_metadata.sh` is a bash script — run it via Git Bash or WSL, or perform the two steps manually: upload with `aws s3 sync metadata/ s3://<MetadataSourceBucketName>/`, then start ingestion with `aws bedrock-agent start-ingestion-job --knowledge-base-id <id> --data-source-id <id>`.
+
+Monitor with:
 
 ```bash
 aws bedrock-agent list-ingestion-jobs --knowledge-base-id <KnowledgeBaseId> \

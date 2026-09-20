@@ -623,16 +623,6 @@ Outputs:
 
   # --- Quick-start deployment command ---
   DeployCommand:
-    Description: CLI command to deploy this stack
+    Description: Cross-platform command to (re)deploy this stack. See docs/deployment.md.
     Value: !Sub >
-      aws cloudformation deploy
-      --template-file text-to-sql-agent-infra.yaml
-      --stack-name ${ProjectName}-${Environment}
-      --parameter-overrides
-        VpcId=vpc-XXXXX
-        SubnetIds=subnet-XXXXX,subnet-YYYYY
-        DatabaseEngine=snowflake
-        DatabaseHost=your-account.us-east-1
-        DatabaseName=analytics_db
-      --capabilities CAPABILITY_NAMED_IAM
-      --region ${AWS::Region}
+      python scripts/deploy.py --env ${Environment} --region ${AWS::Region}

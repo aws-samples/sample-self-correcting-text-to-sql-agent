@@ -88,9 +88,8 @@ self-correcting-text-to-sql-agent-with-strands/
 ### Prerequisites
 
 - AWS CLI v2 configured with credentials (`aws sts get-caller-identity` should succeed)
-- Python 3.11+
+- Python 3.11+ (the deploy helper `scripts/deploy.py` runs on macOS, Linux, and Windows)
 - Docker (for AgentCore Runtime deployment)
-- `jq` (used by the `make deploy-*` targets)
 - **Amazon Bedrock model access enabled** in your region for `anthropic.claude-sonnet-4-20250514-v1:0` and `amazon.titan-embed-text-v2:0` (Bedrock console → *Model access*). Knowledge Base creation fails without this.
 - A **region that supports Amazon S3 Vectors** (e.g. `us-east-1`)
 - An existing **VPC with at least 2 subnets in different AZs** (required by ElastiCache Serverless)
@@ -104,14 +103,22 @@ self-correcting-text-to-sql-agent-with-strands/
 
 ### 2. Deploy Infrastructure
 
-> `aws cloudformation deploy` does **not** accept `--parameter-overrides file://...`. Use `make` (which converts the JSON to `Key=Value` for you) or pass inline overrides.
+Use the cross-platform Python helper — it reads `infra/parameters/<env>.json`, converts it to the correct `Key=Value` overrides, and runs the deploy. Works the same on **macOS, Linux, and Windows** (only needs Python + AWS CLI):
 
 ```bash
-# Easiest: uses infra/parameters/dev.json
+python scripts/deploy.py --env dev --profile myprofile --region us-east-1
+```
+
+<details>
+<summary>Alternatives</summary>
+
+**With `make`** (macOS/Linux):
+
+```bash
 make deploy-dev AWS_PROFILE=myprofile AWS_REGION=us-east-1
 ```
 
-Or without make, passing parameters inline:
+**Raw AWS CLI with inline overrides** — note `aws cloudformation deploy` does **not** accept `--parameter-overrides file://...` (that's only for `create-stack`/`update-stack`):
 
 ```bash
 aws cloudformation deploy \
@@ -124,6 +131,8 @@ aws cloudformation deploy \
   --capabilities CAPABILITY_NAMED_IAM \
   --profile myprofile --region us-east-1
 ```
+
+</details>
 
 Wait for `CREATE_COMPLETE`, then read the outputs:
 
