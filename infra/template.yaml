@@ -256,18 +256,26 @@ Resources:
                 Resource:
                   - !GetAtt MetadataSourceBucket.Arn
                   - !Sub ${MetadataSourceBucket.Arn}/*
-              # S3 Vectors write access
+              # S3 Vectors bucket-level access
               - Effect: Allow
                 Action:
-                  - s3vectors:CreateVector
-                  - s3vectors:PutVector
-                  - s3vectors:GetVector
-                  - s3vectors:DeleteVector
+                  - s3vectors:GetVectorBucket
+                  - s3vectors:ListIndexes
+                Resource:
+                  - !GetAtt VectorBucket.VectorBucketArn
+              # S3 Vectors index/vector-level access
+              # NOTE: S3 Vectors IAM actions are plural (GetVectors, PutVectors, DeleteVectors)
+              # and apply to the index resource ARN, not the bucket ARN.
+              - Effect: Allow
+                Action:
+                  - s3vectors:GetIndex
+                  - s3vectors:PutVectors
+                  - s3vectors:GetVectors
+                  - s3vectors:DeleteVectors
                   - s3vectors:ListVectors
                   - s3vectors:QueryVectors
                 Resource:
-                  - !GetAtt VectorBucket.VectorBucketArn
-                  - !Sub ${VectorBucket.VectorBucketArn}/*
+                  - !GetAtt VectorIndex.IndexArn
       Tags:
         - Key: Project
           Value: !Ref ProjectName
@@ -296,7 +304,8 @@ Resources:
         Type: S3_VECTORS
         S3VectorsConfiguration:
           VectorBucketArn: !GetAtt VectorBucket.VectorBucketArn
-          IndexName: !Sub ${ProjectName}-table-metadata-index
+          # NOTE: IndexName and IndexArn are mutually exclusive for S3_VECTORS storage.
+          # Specifying both fails AWS::EarlyValidation::PropertyValidation. Use IndexArn only.
           IndexArn: !GetAtt VectorIndex.IndexArn
       Tags:
         Project: !Ref ProjectName
@@ -415,6 +424,12 @@ Resources:
               - kms:UntagResource
               - kms:ScheduleKeyDeletion
               - kms:CancelKeyDeletion
+              # Alias lifecycle actions are NOT covered by the wildcards above.
+              # Without these, CloudFormation cannot delete the alias on stack teardown,
+              # causing DELETE_FAILED.
+              - kms:CreateAlias
+              - kms:UpdateAlias
+              - kms:DeleteAlias
             Resource: '*'
           - Sid: AllowSecretsManagerUse
             Effect: Allow
