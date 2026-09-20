@@ -2,108 +2,91 @@
 
 Natural language → SQL pairs for reference. These help the agent learn query patterns.
 
-## Revenue & Sales
+## Exposure
 
-**Q: What was total revenue last month?**
+**Q: What is our total exposure to APAC counterparties?**
 ```sql
-SELECT SUM(total_amount) AS revenue
-FROM public.orders
-WHERE status = 'completed'
-  AND DATE_TRUNC('month', order_date) = DATE_TRUNC('month', CURRENT_DATE) - INTERVAL '1 month';
+SELECT SUM(notional_amount) AS total_exposure
+FROM public.counterparty_exposure
+WHERE region = 'APAC'
+  AND exposure_date = (SELECT MAX(exposure_date) FROM public.counterparty_exposure);
 ```
 
-**Q: Show me daily revenue for the past 7 days**
+**Q: Show total exposure by region**
 ```sql
-SELECT order_date, SUM(total_amount) AS daily_revenue, COUNT(*) AS order_count
-FROM public.orders
-WHERE status = 'completed'
-  AND order_date >= CURRENT_DATE - INTERVAL '7 days'
-GROUP BY order_date
-ORDER BY order_date;
-```
-
-**Q: Revenue by region this quarter**
-```sql
-SELECT region, SUM(total_amount) AS revenue, COUNT(*) AS orders
-FROM public.orders
-WHERE status = 'completed'
-  AND DATE_TRUNC('quarter', order_date) = DATE_TRUNC('quarter', CURRENT_DATE)
+SELECT region, SUM(notional_amount) AS total_exposure, COUNT(*) AS positions
+FROM public.counterparty_exposure
+WHERE exposure_date = (SELECT MAX(exposure_date) FROM public.counterparty_exposure)
 GROUP BY region
-ORDER BY revenue DESC;
+ORDER BY total_exposure DESC;
 ```
 
-## Customer Analytics
-
-**Q: How many active customers do we have?**
+**Q: Top 10 counterparties by exposure**
 ```sql
-SELECT COUNT(*) AS active_customers
-FROM public.customers
-WHERE is_active = TRUE;
-```
-
-**Q: Top 10 customers by lifetime value**
-```sql
-SELECT customer_id, name, segment, tier, lifetime_value
-FROM public.customers
-WHERE is_active = TRUE
-ORDER BY lifetime_value DESC
+SELECT c.legal_name, c.sector, SUM(e.notional_amount) AS total_exposure
+FROM public.counterparty_exposure e
+JOIN public.counterparties c ON e.counterparty_id = c.counterparty_id
+WHERE e.exposure_date = (SELECT MAX(exposure_date) FROM public.counterparty_exposure)
+GROUP BY c.legal_name, c.sector
+ORDER BY total_exposure DESC
 LIMIT 10;
 ```
 
-**Q: Which customers are at risk of churning?**
+## Credit Risk
+
+**Q: How much uncollateralized exposure do we have to sub-investment-grade counterparties?**
 ```sql
-SELECT customer_id, name, email, last_order_date, lifetime_value
-FROM public.customers
+SELECT SUM(notional_amount) AS uncollateralized_hy_exposure
+FROM public.counterparty_exposure
+WHERE is_collateralized = FALSE
+  AND risk_rating IN ('BB','B','CCC','D')
+  AND exposure_date = (SELECT MAX(exposure_date) FROM public.counterparty_exposure);
+```
+
+**Q: Exposure broken down by risk rating**
+```sql
+SELECT risk_rating, SUM(notional_amount) AS exposure, COUNT(*) AS positions
+FROM public.counterparty_exposure
+WHERE exposure_date = (SELECT MAX(exposure_date) FROM public.counterparty_exposure)
+GROUP BY risk_rating
+ORDER BY exposure DESC;
+```
+
+**Q: Which active counterparties are rated below investment grade?**
+```sql
+SELECT legal_name, sector, region, credit_rating
+FROM public.counterparties
 WHERE is_active = TRUE
-  AND last_order_date < CURRENT_DATE - INTERVAL '90 days'
-ORDER BY lifetime_value DESC
-LIMIT 50;
+  AND credit_rating IN ('BB','B','CCC','D')
+ORDER BY credit_rating;
 ```
 
-## Product & Inventory
+## Portfolios & Trades
 
-**Q: Which products are low on stock?**
+**Q: Net mark-to-market by desk**
 ```sql
-SELECT product_id, sku, name, category, inventory_qty
-FROM public.products
-WHERE inventory_qty < 10
-  AND is_active = TRUE
-ORDER BY inventory_qty ASC;
+SELECT p.desk, SUM(t.mark_to_market) AS net_mtm, COUNT(*) AS live_trades
+FROM public.trades t
+JOIN public.portfolios p ON t.portfolio_id = p.portfolio_id
+WHERE t.status = 'live'
+GROUP BY p.desk
+ORDER BY net_mtm DESC;
 ```
 
-**Q: What are our highest margin products?**
+**Q: Which live trades mature in the next 90 days?**
 ```sql
-SELECT product_id, name, category, unit_price, cost_price,
-       ROUND((unit_price - cost_price) / unit_price * 100, 2) AS margin_pct
-FROM public.products
-WHERE is_active = TRUE
-ORDER BY margin_pct DESC
-LIMIT 20;
+SELECT trade_id, asset_class, notional, currency, maturity_date
+FROM public.trades
+WHERE status = 'live'
+  AND maturity_date <= CURRENT_DATE + INTERVAL '90 days'
+ORDER BY maturity_date;
 ```
 
-## Aggregations & Trends
-
-**Q: Monthly revenue trend YTD**
+**Q: Exposure by asset class**
 ```sql
-SELECT DATE_TRUNC('month', order_date) AS month,
-       SUM(total_amount) AS revenue,
-       COUNT(DISTINCT customer_id) AS unique_customers,
-       COUNT(*) AS total_orders
-FROM public.orders
-WHERE status = 'completed'
-  AND order_date >= DATE_TRUNC('year', CURRENT_DATE)
-GROUP BY DATE_TRUNC('month', order_date)
-ORDER BY month;
-```
-
-**Q: Average order value by channel**
-```sql
-SELECT channel, 
-       ROUND(AVG(total_amount), 2) AS avg_order_value,
-       COUNT(*) AS order_count
-FROM public.orders
-WHERE status = 'completed'
-  AND order_date >= CURRENT_DATE - INTERVAL '30 days'
-GROUP BY channel
-ORDER BY avg_order_value DESC;
+SELECT asset_class, SUM(notional_amount) AS exposure, COUNT(*) AS positions
+FROM public.counterparty_exposure
+WHERE exposure_date = (SELECT MAX(exposure_date) FROM public.counterparty_exposure)
+GROUP BY asset_class
+ORDER BY exposure DESC;
 ```

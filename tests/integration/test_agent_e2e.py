@@ -33,7 +33,7 @@ class TestAgentEndToEnd:
         from src.agent import create_agent
 
         agent = create_agent()
-        result = agent("How many orders are there?")
+        result = agent("How many counterparties are there?")
 
         # Should contain a number in the response
         assert any(char.isdigit() for char in str(result))
@@ -45,19 +45,19 @@ class TestAgentEndToEnd:
         cache = SemanticCache(endpoint=cache_endpoint)
 
         # Store a known result
-        question = "what is total revenue"
+        question = "what is our total APAC exposure"
         embedding = [0.1] * 1024  # simplified
         cache.store(
             question=question,
             question_embedding=embedding,
-            sql="SELECT SUM(total_amount) FROM public.orders WHERE status='completed'",
-            result=[{"sum": 150000}],
+            sql="SELECT SUM(notional_amount) FROM public.counterparty_exposure WHERE region='APAC'",
+            result=[{"sum": 150000000}],
         )
 
         # Lookup should hit
         result = cache.lookup(question_embedding=embedding)
         assert result is not None
-        assert result[0]["sum"] == 150000
+        assert result[0]["sum"] == 150000000
 
     def test_error_correction_on_typo(self, knowledge_base_id):
         """Test that the agent corrects a deliberate schema typo."""
@@ -66,7 +66,7 @@ class TestAgentEndToEnd:
         agent = create_agent()
 
         # A question that might initially generate wrong column name
-        result = agent("Show me the ordr_date and total for recent orders")
+        result = agent("Show me the expsure_date and notional for recent exposures")
 
         # Should succeed (agent corrects ordr_date → order_date)
-        assert "error" not in str(result).lower() or "order_date" in str(result)
+        assert "error" not in str(result).lower() or "exposure_date" in str(result)

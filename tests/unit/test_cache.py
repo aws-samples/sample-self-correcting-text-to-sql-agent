@@ -20,14 +20,14 @@ class TestSemanticCache:
         mock_client.execute_command.return_value = [
             1,  # total results
             b"query:abc123",
-            [b"score", b"0.02", b"question", b"what is revenue", b"result", b'[{"revenue": 50000}]'],
+            [b"score", b"0.02", b"question", b"what is APAC exposure", b"result", b'[{"exposure": 50000000}]'],
         ]
 
         cache = SemanticCache(endpoint="localhost", similarity_threshold=0.95)
         result = cache.lookup(question_embedding=[0.1] * 1024)
 
         assert result is not None
-        assert result == [{"revenue": 50000}]
+        assert result == [{"exposure": 50000000}]
 
     @patch("redis.Redis")
     def test_cache_miss_on_low_similarity(self, mock_redis_cls):
@@ -61,9 +61,9 @@ class TestSemanticCache:
 
         cache = SemanticCache(endpoint="localhost", ttl_hours=24)
         cache.store(
-            question="total revenue",
+            question="total APAC exposure",
             question_embedding=[0.1] * 1024,
-            sql="SELECT SUM(total_amount) FROM orders",
+            sql="SELECT SUM(notional_amount) FROM counterparty_exposure",
             result=[{"sum": 50000}],
         )
 

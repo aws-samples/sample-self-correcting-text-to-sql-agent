@@ -13,7 +13,7 @@ metadata/
 
 ## How to Add a New Table
 
-1. Create a new markdown file in `schemas/` named after the table (e.g. `orders.md`)
+1. Create a new markdown file in `schemas/` named after the table (e.g. `counterparty_exposure.md`)
 2. Include:
    - Table DDL (CREATE TABLE statement)
    - Column descriptions with data types and business meaning
@@ -54,6 +54,6 @@ Business terms go in `glossary/business_glossary.md`. Map domain language to SQL
 ```markdown
 | Business Term | SQL Equivalent | Notes |
 |---------------|---------------|-------|
-| "revenue" | SUM(order_total) | Excludes cancelled orders |
-| "active users" | COUNT(DISTINCT user_id) WHERE last_login >= ... | 30-day window |
+| "exposure" | SUM(notional_amount) | Notional value of positions |
+| "active counterparties" | COUNT(DISTINCT counterparty_id) WHERE is_active = TRUE | Active relationships |
 ```
