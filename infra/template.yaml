@@ -213,6 +213,14 @@ Resources:
       Dimension: !Ref EmbeddingDimension
       DistanceMetric: cosine
       DataType: float32
+      # Bedrock Knowledge Base writes AMAZON_BEDROCK_TEXT (the chunk text) and
+      # AMAZON_BEDROCK_METADATA (source attribution) into each vector. These must be
+      # declared non-filterable, otherwise they count against the 2048-byte filterable
+      # metadata limit and ingestion fails on any non-trivial chunk.
+      MetadataConfiguration:
+        NonFilterableMetadataKeys:
+          - AMAZON_BEDROCK_TEXT
+          - AMAZON_BEDROCK_METADATA
       Tags:
         - Key: Project
           Value: !Ref ProjectName
