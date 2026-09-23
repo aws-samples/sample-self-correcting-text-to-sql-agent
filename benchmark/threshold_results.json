@@ -1,0 +1,453 @@
+{
+  "per_probe": [
+    {
+      "group": "exposure_apac",
+      "text": "Show me total APAC counterparty exposure",
+      "is_paraphrase": true,
+      "best_sim": 0.8293,
+      "best_group": "exposure_apac",
+      "matches_own_group": true
+    },
+    {
+      "group": "exposure_apac",
+      "text": "How much exposure do we have to counterparties in Asia-Pacific?",
+      "is_paraphrase": true,
+      "best_sim": 0.844,
+      "best_group": "exposure_apac",
+      "matches_own_group": true
+    },
+    {
+      "group": "exposure_apac",
+      "text": "Total exposure for APAC region counterparties",
+      "is_paraphrase": true,
+      "best_sim": 0.894,
+      "best_group": "exposure_apac",
+      "matches_own_group": true
+    },
+    {
+      "group": "exposure_apac",
+      "text": "What's our aggregate exposure across APAC counterparties?",
+      "is_paraphrase": true,
+      "best_sim": 0.9342,
+      "best_group": "exposure_apac",
+      "matches_own_group": true
+    },
+    {
+      "group": "exposure_apac",
+      "text": "What is our total exposure to EMEA counterparties?",
+      "is_paraphrase": false,
+      "best_sim": 0.7749,
+      "best_group": "exposure_apac",
+      "matches_own_group": true
+    },
+    {
+      "group": "exposure_apac",
+      "text": "How many APAC counterparties do we have?",
+      "is_paraphrase": false,
+      "best_sim": 0.7617,
+      "best_group": "exposure_apac",
+      "matches_own_group": true
+    },
+    {
+      "group": "exposure_apac",
+      "text": "What is our total exposure by asset class?",
+      "is_paraphrase": false,
+      "best_sim": 0.5568,
+      "best_group": "exposure_apac",
+      "matches_own_group": true
+    },
+    {
+      "group": "top10_counterparties",
+      "text": "List the 10 largest counterparties by exposure",
+      "is_paraphrase": true,
+      "best_sim": 0.8511,
+      "best_group": "top10_counterparties",
+      "matches_own_group": true
+    },
+    {
+      "group": "top10_counterparties",
+      "text": "Show top ten counterparties ranked by exposure",
+      "is_paraphrase": true,
+      "best_sim": 0.8743,
+      "best_group": "top10_counterparties",
+      "matches_own_group": true
+    },
+    {
+      "group": "top10_counterparties",
+      "text": "Which counterparties have the highest exposure? Top 10.",
+      "is_paraphrase": true,
+      "best_sim": 0.9146,
+      "best_group": "top10_counterparties",
+      "matches_own_group": true
+    },
+    {
+      "group": "top10_counterparties",
+      "text": "Rank our biggest 10 counterparties by total exposure",
+      "is_paraphrase": true,
+      "best_sim": 0.9094,
+      "best_group": "top10_counterparties",
+      "matches_own_group": true
+    },
+    {
+      "group": "top10_counterparties",
+      "text": "Who are our top 10 counterparties by number of trades?",
+      "is_paraphrase": false,
+      "best_sim": 0.763,
+      "best_group": "top10_counterparties",
+      "matches_own_group": true
+    },
+    {
+      "group": "top10_counterparties",
+      "text": "Who are our bottom 10 counterparties by exposure?",
+      "is_paraphrase": false,
+      "best_sim": 0.9412,
+      "best_group": "top10_counterparties",
+      "matches_own_group": true
+    },
+    {
+      "group": "top10_counterparties",
+      "text": "What are our top 10 portfolios by exposure?",
+      "is_paraphrase": false,
+      "best_sim": 0.7013,
+      "best_group": "top10_counterparties",
+      "matches_own_group": true
+    },
+    {
+      "group": "uncollateralized_hy",
+      "text": "What is our uncollateralized exposure to high-yield counterparties?",
+      "is_paraphrase": true,
+      "best_sim": 0.7638,
+      "best_group": "uncollateralized_hy",
+      "matches_own_group": true
+    },
+    {
+      "group": "uncollateralized_hy",
+      "text": "Total exposure to below-investment-grade counterparties that isn't collateralized",
+      "is_paraphrase": true,
+      "best_sim": 0.7882,
+      "best_group": "uncollateralized_hy",
+      "matches_own_group": true
+    },
+    {
+      "group": "uncollateralized_hy",
+      "text": "How much of our sub-IG counterparty exposure is uncollateralized?",
+      "is_paraphrase": true,
+      "best_sim": 0.8055,
+      "best_group": "uncollateralized_hy",
+      "matches_own_group": true
+    },
+    {
+      "group": "uncollateralized_hy",
+      "text": "How much collateralized exposure do we have to sub-investment-grade counterparties?",
+      "is_paraphrase": false,
+      "best_sim": 0.8912,
+      "best_group": "uncollateralized_hy",
+      "matches_own_group": true
+    },
+    {
+      "group": "uncollateralized_hy",
+      "text": "How much uncollateralized exposure do we have to investment-grade counterparties?",
+      "is_paraphrase": false,
+      "best_sim": 0.9373,
+      "best_group": "uncollateralized_hy",
+      "matches_own_group": true
+    },
+    {
+      "group": "uncollateralized_hy",
+      "text": "How many sub-investment-grade counterparties do we have?",
+      "is_paraphrase": false,
+      "best_sim": 0.6912,
+      "best_group": "active_subig_counterparties",
+      "matches_own_group": false
+    },
+    {
+      "group": "exposure_by_rating",
+      "text": "Show exposure grouped by risk rating",
+      "is_paraphrase": true,
+      "best_sim": 0.8425,
+      "best_group": "exposure_by_rating",
+      "matches_own_group": true
+    },
+    {
+      "group": "exposure_by_rating",
+      "text": "What is our exposure per credit rating bucket?",
+      "is_paraphrase": true,
+      "best_sim": 0.5945,
+      "best_group": "exposure_by_rating",
+      "matches_own_group": true
+    },
+    {
+      "group": "exposure_by_rating",
+      "text": "Exposure distribution across risk ratings",
+      "is_paraphrase": true,
+      "best_sim": 0.775,
+      "best_group": "exposure_by_rating",
+      "matches_own_group": true
+    },
+    {
+      "group": "exposure_by_rating",
+      "text": "Break down exposure by region",
+      "is_paraphrase": false,
+      "best_sim": 0.8156,
+      "best_group": "exposure_by_region",
+      "matches_own_group": false
+    },
+    {
+      "group": "exposure_by_rating",
+      "text": "Break down exposure by asset class",
+      "is_paraphrase": false,
+      "best_sim": 0.7252,
+      "best_group": "exposure_by_rating",
+      "matches_own_group": true
+    },
+    {
+      "group": "exposure_by_rating",
+      "text": "Break down trades by risk rating",
+      "is_paraphrase": false,
+      "best_sim": 0.638,
+      "best_group": "exposure_by_rating",
+      "matches_own_group": true
+    },
+    {
+      "group": "net_mtm_by_desk",
+      "text": "Show net MTM per trading desk",
+      "is_paraphrase": true,
+      "best_sim": 0.6976,
+      "best_group": "net_mtm_by_desk",
+      "matches_own_group": true
+    },
+    {
+      "group": "net_mtm_by_desk",
+      "text": "Net mark to market grouped by desk",
+      "is_paraphrase": true,
+      "best_sim": 0.7774,
+      "best_group": "net_mtm_by_desk",
+      "matches_own_group": true
+    },
+    {
+      "group": "net_mtm_by_desk",
+      "text": "What's our net MTM broken out by desk?",
+      "is_paraphrase": true,
+      "best_sim": 0.7361,
+      "best_group": "net_mtm_by_desk",
+      "matches_own_group": true
+    },
+    {
+      "group": "net_mtm_by_desk",
+      "text": "What is the gross mark-to-market by desk?",
+      "is_paraphrase": false,
+      "best_sim": 0.8449,
+      "best_group": "net_mtm_by_desk",
+      "matches_own_group": true
+    },
+    {
+      "group": "net_mtm_by_desk",
+      "text": "What is the net mark-to-market by counterparty?",
+      "is_paraphrase": false,
+      "best_sim": 0.6419,
+      "best_group": "net_mtm_by_desk",
+      "matches_own_group": true
+    },
+    {
+      "group": "net_mtm_by_desk",
+      "text": "How many trades does each desk have?",
+      "is_paraphrase": false,
+      "best_sim": 0.4344,
+      "best_group": "net_mtm_by_desk",
+      "matches_own_group": true
+    },
+    {
+      "group": "maturing_trades",
+      "text": "Show live trades maturing within 90 days",
+      "is_paraphrase": true,
+      "best_sim": 0.7875,
+      "best_group": "maturing_trades",
+      "matches_own_group": true
+    },
+    {
+      "group": "maturing_trades",
+      "text": "What live trades have a maturity date in the next three months?",
+      "is_paraphrase": true,
+      "best_sim": 0.7921,
+      "best_group": "maturing_trades",
+      "matches_own_group": true
+    },
+    {
+      "group": "maturing_trades",
+      "text": "List active trades expiring in the next 90 days",
+      "is_paraphrase": true,
+      "best_sim": 0.6368,
+      "best_group": "maturing_trades",
+      "matches_own_group": true
+    },
+    {
+      "group": "maturing_trades",
+      "text": "Which live trades matured in the last 90 days?",
+      "is_paraphrase": false,
+      "best_sim": 0.896,
+      "best_group": "maturing_trades",
+      "matches_own_group": true
+    },
+    {
+      "group": "maturing_trades",
+      "text": "Which terminated trades mature in the next 90 days?",
+      "is_paraphrase": false,
+      "best_sim": 0.7733,
+      "best_group": "maturing_trades",
+      "matches_own_group": true
+    },
+    {
+      "group": "maturing_trades",
+      "text": "How many live trades do we have?",
+      "is_paraphrase": false,
+      "best_sim": 0.5309,
+      "best_group": "maturing_trades",
+      "matches_own_group": true
+    },
+    {
+      "group": "active_subig_counterparties",
+      "text": "List active counterparties with a sub-investment-grade rating",
+      "is_paraphrase": true,
+      "best_sim": 0.8345,
+      "best_group": "active_subig_counterparties",
+      "matches_own_group": true
+    },
+    {
+      "group": "active_subig_counterparties",
+      "text": "Show active counterparties rated below BBB",
+      "is_paraphrase": true,
+      "best_sim": 0.638,
+      "best_group": "active_subig_counterparties",
+      "matches_own_group": true
+    },
+    {
+      "group": "active_subig_counterparties",
+      "text": "Which of our active counterparties are high yield?",
+      "is_paraphrase": true,
+      "best_sim": 0.535,
+      "best_group": "active_subig_counterparties",
+      "matches_own_group": true
+    },
+    {
+      "group": "active_subig_counterparties",
+      "text": "Which inactive counterparties are rated below investment grade?",
+      "is_paraphrase": false,
+      "best_sim": 0.9446,
+      "best_group": "active_subig_counterparties",
+      "matches_own_group": true
+    },
+    {
+      "group": "active_subig_counterparties",
+      "text": "Which active counterparties are rated investment grade?",
+      "is_paraphrase": false,
+      "best_sim": 0.8948,
+      "best_group": "active_subig_counterparties",
+      "matches_own_group": true
+    },
+    {
+      "group": "active_subig_counterparties",
+      "text": "How many active counterparties do we have?",
+      "is_paraphrase": false,
+      "best_sim": 0.6367,
+      "best_group": "top10_counterparties",
+      "matches_own_group": false
+    },
+    {
+      "group": "exposure_by_region",
+      "text": "What is our exposure grouped by region?",
+      "is_paraphrase": true,
+      "best_sim": 0.7618,
+      "best_group": "exposure_by_region",
+      "matches_own_group": true
+    },
+    {
+      "group": "exposure_by_region",
+      "text": "Total exposure broken down per region",
+      "is_paraphrase": true,
+      "best_sim": 0.8357,
+      "best_group": "exposure_by_region",
+      "matches_own_group": true
+    },
+    {
+      "group": "exposure_by_region",
+      "text": "Exposure distribution across regions",
+      "is_paraphrase": true,
+      "best_sim": 0.7586,
+      "best_group": "exposure_by_region",
+      "matches_own_group": true
+    },
+    {
+      "group": "exposure_by_region",
+      "text": "Show total exposure by asset class",
+      "is_paraphrase": false,
+      "best_sim": 0.5679,
+      "best_group": "exposure_by_region",
+      "matches_own_group": true
+    },
+    {
+      "group": "exposure_by_region",
+      "text": "Show total number of counterparties by region",
+      "is_paraphrase": false,
+      "best_sim": 0.5057,
+      "best_group": "exposure_apac",
+      "matches_own_group": false
+    },
+    {
+      "group": "exposure_by_region",
+      "text": "Show total trades by region",
+      "is_paraphrase": false,
+      "best_sim": 0.4575,
+      "best_group": "exposure_by_region",
+      "matches_own_group": true
+    }
+  ],
+  "per_threshold": [
+    {
+      "threshold": 0.9,
+      "hit_rate": 0.115,
+      "false_positive_rate": 0.125,
+      "tp": 3,
+      "fn": 23,
+      "fp": 3,
+      "tn": 21
+    },
+    {
+      "threshold": 0.93,
+      "hit_rate": 0.038,
+      "false_positive_rate": 0.125,
+      "tp": 1,
+      "fn": 25,
+      "fp": 3,
+      "tn": 21
+    },
+    {
+      "threshold": 0.95,
+      "hit_rate": 0.0,
+      "false_positive_rate": 0.0,
+      "tp": 0,
+      "fn": 26,
+      "fp": 0,
+      "tn": 24
+    },
+    {
+      "threshold": 0.97,
+      "hit_rate": 0.0,
+      "false_positive_rate": 0.0,
+      "tp": 0,
+      "fn": 26,
+      "fp": 0,
+      "tn": 24
+    },
+    {
+      "threshold": 0.99,
+      "hit_rate": 0.0,
+      "false_positive_rate": 0.0,
+      "tp": 0,
+      "fn": 26,
+      "fp": 0,
+      "tn": 24
+    }
+  ],
+  "n_paraphrases": 26,
+  "n_distractors": 24
+}

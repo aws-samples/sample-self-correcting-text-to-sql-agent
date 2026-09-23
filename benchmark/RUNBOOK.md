@@ -1,11 +1,11 @@
 # Benchmark Runbook — Throwaway RDS PostgreSQL
 
-Run these in your own terminal (they need AWS CLI + Isengard creds). Uses the **risk-analytics** schema (counterparties, portfolios, counterparty_exposure, trades). Replace `<...>` placeholders.
+Run these in your own terminal (they need AWS CLI configured with valid credentials for your account). Uses the **risk-analytics** schema (counterparties, portfolios, counterparty_exposure, trades). Replace `<...>` placeholders.
 Set a shell variable up front so you don't repeat values:
 
 ```bash
 export AWS_REGION=us-east-1          # match your deployed stack's region
-export PGPASSWORD='ChangeMe_Str0ng!' # the master password you'll set below
+export PGPASSWORD=<your-master-password>   # the master password you'll set below (placeholder)
 ```
 
 ---
@@ -55,7 +55,7 @@ aws rds describe-db-instances \
 ## Step 2 — Load schema + seed data
 
 ```bash
-cd C:\Users\gautamsk\Documents\self-correcting-text-to-sql-agent-with-strands
+cd /path/to/self-correcting-text-to-sql-agent-with-strands
 export RDS_HOST=<endpoint-from-step-1>
 
 # Schema
@@ -111,7 +111,10 @@ CACHE_PORT=6379
 DB_SECRET_ARN=<DatabaseSecretArn from outputs>
 BEDROCK_MODEL_ID=anthropic.claude-sonnet-4-20250514-v1:0
 EMBEDDING_MODEL_ID=amazon.titan-embed-text-v2:0
-CACHE_SIMILARITY_THRESHOLD=0.95
+CACHE_RETRIEVE_THRESHOLD=0.70
+CACHE_EXACT_MATCH_THRESHOLD=0.97
+CACHE_VERIFICATION_ENABLED=true
+CACHE_VERIFY_MODEL_ID=us.anthropic.claude-haiku-4-5-20251001-v1:0
 MAX_CORRECTION_RETRIES=3
 ```
 
@@ -161,8 +164,8 @@ aws rds delete-db-instance --db-instance-identifier text-to-sql-bench \
   --skip-final-snapshot --delete-automated-backups
 
 # When you're fully done with the agent infra too, delete the whole stack
-# (this stops the ElastiCache Serverless charge, which is the biggest ongoing cost)
+# (this stops the Amazon MemoryDB charge, which is the biggest ongoing cost)
 aws cloudformation delete-stack --stack-name text-to-sql-agent-dev
 ```
 
-⚠️ The ElastiCache Serverless cache bills continuously (~$90/mo minimum). Don't leave the stack running after you've captured your numbers.
+⚠️ The Amazon MemoryDB cache bills continuously (~$90/mo minimum). Don't leave the stack running after you've captured your numbers.

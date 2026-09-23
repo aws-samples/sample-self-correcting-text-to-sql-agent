@@ -34,7 +34,7 @@ def main():
 
     print(f"Benchmarking {len(questions)} questions × {args.runs} runs\n")
 
-    from src.agent import create_agent
+    from src.agent import create_agent, answer_question
     agent = create_agent()
 
     all_runs = []
@@ -48,15 +48,17 @@ def main():
         for q in questions:
             start = time.time()
             try:
-                result = agent(q["question"])
+                out = answer_question(agent, q["question"])
                 elapsed = time.time() - start
                 run_results.append({
                     "question": q["question"],
                     "category": q.get("category", "unknown"),
                     "latency_s": round(elapsed, 3),
+                    "source": out.get("source"),
                     "success": True,
                 })
-                print(f"  ✅ {elapsed:.2f}s | {q['question'][:50]}")
+                tag = "⚡cache" if out.get("source") == "cache" else "🧠agent"
+                print(f"  ✅ {elapsed:.2f}s [{tag}] | {q['question'][:50]}")
             except Exception as e:
                 elapsed = time.time() - start
                 run_results.append({
@@ -98,6 +100,10 @@ def main():
         if cold_latencies and warm_latencies:
             speedup = mean(cold_latencies) / mean(warm_latencies)
             print(f"\n  Cache speedup: {speedup:.1f}x faster on warm run")
+        # How many warm-run questions were served directly from cache (LLM bypassed)?
+        warm_cache_hits = sum(1 for r in all_runs[1] if r.get("source") == "cache")
+        print(f"  Warm-run cache short-circuits: {warm_cache_hits}/{len(all_runs[1])} "
+              f"(served without invoking the LLM)")
 
 
 if __name__ == "__main__":

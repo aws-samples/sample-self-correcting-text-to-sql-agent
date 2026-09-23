@@ -7,12 +7,12 @@ The stack (`infra/template.yaml`) provisions:
 - 2x S3 buckets (metadata source + access logs) — `DeletionPolicy: Retain`
 - S3 Vectors bucket + index (vector store for the Knowledge Base)
 - Bedrock Knowledge Base + S3 data source
-- ElastiCache Serverless (Valkey) semantic cache
+- Amazon MemoryDB (Valkey) semantic cache
 - KMS CMK + Secrets Manager secret for DB credentials
 - IAM roles (Knowledge Base service role + agent execution role)
 - CloudWatch log group
 
-> **Cost note:** ElastiCache Serverless and the Bedrock Knowledge Base bill continuously while the stack exists. Tear it down when you are done (see [Teardown & Cleanup](#teardown--cleanup)).
+> **Cost note:** Amazon MemoryDB and the Bedrock Knowledge Base bill continuously while the stack exists. Tear it down when you are done (see [Teardown & Cleanup](#teardown--cleanup)).
 
 ---
 
@@ -30,7 +30,7 @@ The deploy helper `scripts/deploy.py` is pure Python and needs no extra tools (n
 
 In your AWS account:
 
-- **Permissions** to create IAM roles, KMS keys, S3 buckets, Secrets Manager secrets, ElastiCache, and Bedrock resources.
+- **Permissions** to create IAM roles, KMS keys, S3 buckets, Secrets Manager secrets, MemoryDB, and Bedrock resources.
 - **Bedrock model access** enabled in your region for:
   - `anthropic.claude-sonnet-4-20250514-v1:0`
   - `amazon.titan-embed-text-v2:0`
@@ -60,7 +60,7 @@ aws sts get-caller-identity --profile myprofile
 
 ## 3. Discover your VPC and subnets
 
-ElastiCache Serverless requires a VPC and **at least 2 subnets in different Availability Zones**.
+Amazon MemoryDB requires a VPC and **at least 2 subnets in different Availability Zones**.
 
 ```bash
 # VPCs (note the VpcId and its CIDR)
@@ -125,7 +125,7 @@ aws cloudformation deploy \
   --profile myprofile --region us-east-1
 ```
 
-Deployment takes roughly 5–10 minutes (ElastiCache and the Knowledge Base are the slow parts).
+Deployment takes roughly 5–10 minutes (MemoryDB and the Knowledge Base are the slow parts).
 
 ---
 

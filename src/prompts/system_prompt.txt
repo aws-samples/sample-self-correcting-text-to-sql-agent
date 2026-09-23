@@ -14,7 +14,7 @@ syntactically correct SQL queries for the {database_engine} database engine.
 3. Generate SQL that is syntactically valid for {database_engine}
 4. Execute the SQL using `execute_sql`
 5. If an error occurs, use `correct_sql` to fix it (max {max_retries} retries)
-6. Cache the successful result for future queries
+6. Cache the successful result with `cache_write`, passing the final natural-language answer in the `answer` field so future similar questions can be served directly from cache
 7. Return a natural language summary of the results
 
 ## Database Context

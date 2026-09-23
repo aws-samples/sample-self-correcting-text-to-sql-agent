@@ -3,6 +3,11 @@ Text-to-SQL Agent - Main Orchestration
 
 Self-correcting agent that translates natural language questions into SQL,
 executes against the configured database engine, and returns results.
+
+A high-confidence semantic-cache hit is served directly (see answer_question),
+bypassing the LLM entirely. This is what makes the cache a latency/cost win:
+returning a cached answer without re-invoking the model, rather than letting
+the agent regenerate a full response on every turn.
 """
 
 import structlog
@@ -14,6 +19,7 @@ from src.tools.generate_sql import generate_sql
 from src.tools.execute_sql import execute_sql
 from src.tools.correct_sql import correct_sql
 from src.tools.cache_lookup import cache_lookup, cache_write
+from src.tools.cache_lookup import _build_cache, _embed, _get_settings, _verified_lookup
 
 logger = structlog.get_logger()
 
@@ -49,6 +55,61 @@ def _load_system_prompt(settings: Settings) -> str:
     )
 
 
+def answer_question(agent: Agent, question: str) -> dict:
+    """Answer a question, serving high-confidence cache hits without the LLM.
+
+    Flow:
+      1. Two-stage cache check (no SQL-generation LLM): embedding recall
+         retrieves the nearest cached question; a near-exact match is served
+         immediately, and a looser paraphrase candidate is confirmed by a cheap
+         LLM verification gate before being served.
+      2. On a verified hit WITH a stored answer, return that answer immediately
+         — the full SQL-generation pipeline (Claude Sonnet + correction loop) is
+         never invoked. The only possible model call on this path is the small
+         Haiku verification, and none at all for a near-exact repeat.
+      3. On a miss (or a hit with no stored answer), run the full agent, then
+         persist the final answer so the next similar question can short-circuit.
+
+    Returns a dict: {"answer": str, "source": "cache" | "agent",
+                     "similarity": float | None}.
+    """
+    settings = _get_settings()
+
+    # --- Step 1 & 2: two-stage cache-first, bypass the SQL LLM on a verified hit ---
+    try:
+        cached = _verified_lookup(question, settings)
+        if cached and cached.get("answer"):
+            logger.info(
+                "cache_shortcircuit_hit",
+                similarity=cached.get("similarity"),
+                match_type=cached.get("match_type"),
+            )
+            return {
+                "answer": cached["answer"],
+                "source": "cache",
+                "similarity": cached.get("similarity"),
+                "match_type": cached.get("match_type"),
+            }
+    except Exception as exc:
+        # Cache problems must never block answering — fall through to the agent.
+        logger.warning("cache_shortcircuit_error", error=str(exc))
+
+    # --- Step 3: cache miss → run the agent, then persist the answer ---
+    result = agent(question)
+    answer_text = str(result)
+    try:
+        cache = _build_cache(settings)
+        embedding = _embed(question, settings)
+        # Store the final NL answer so future hits can short-circuit.
+        # SQL/result are cached by the agent's cache_write tool during the run.
+        cache.store(question=question, question_embedding=embedding,
+                    sql="", result=[], answer=answer_text)
+    except Exception as exc:
+        logger.warning("cache_answer_store_error", error=str(exc))
+
+    return {"answer": answer_text, "source": "agent", "similarity": None}
+
+
 if __name__ == "__main__":
     agent = create_agent()
     logger.info("agent_ready", engine=Settings().database_engine)
@@ -58,5 +119,6 @@ if __name__ == "__main__":
         question = input("\n📊 Ask a question (or 'quit'): ")
         if question.lower() in ("quit", "exit", "q"):
             break
-        result = agent(question)
-        print(f"\n{result}")
+        out = answer_question(agent, question)
+        tag = "⚡ cache" if out["source"] == "cache" else "🧠 agent"
+        print(f"\n[{tag}] {out['answer']}")

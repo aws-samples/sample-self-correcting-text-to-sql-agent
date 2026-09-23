@@ -13,6 +13,6 @@
     { "ParameterKey": "DatabaseUser", "ParameterValue": "svc_text_to_sql" },
     { "ParameterKey": "EmbeddingModelId", "ParameterValue": "amazon.titan-embed-text-v2:0" },
     { "ParameterKey": "EmbeddingDimension", "ParameterValue": "1024" },
-    { "ParameterKey": "CacheMaxMemoryGb", "ParameterValue": "5" }
+    { "ParameterKey": "CacheNodeType", "ParameterValue": "db.t4g.small" }
   ]
 }

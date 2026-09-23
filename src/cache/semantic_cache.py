@@ -1,4 +1,4 @@
-"""Semantic cache using ElastiCache Serverless (Valkey) with vector similarity."""
+"""Semantic cache using Amazon MemoryDB (Valkey) with server-side vector similarity search."""
 
 from __future__ import annotations
 
@@ -16,17 +16,21 @@ logger = structlog.get_logger()
 
 class SemanticCache:
     """
-    Semantic similarity cache backed by ElastiCache Valkey.
-    
+    Semantic similarity cache backed by Amazon MemoryDB for Valkey.
+
     Uses embedding vectors to find semantically similar past queries,
     avoiding redundant LLM + DB calls for questions with the same intent.
+
+    MemoryDB exposes the vector search module (FT.CREATE / FT.SEARCH), so the
+    KNN similarity search runs server-side. ElastiCache Serverless does not
+    expose this module, which is why MemoryDB is the backing store here.
     """
 
     def __init__(
         self,
         endpoint: str,
         port: int = 6379,
-        similarity_threshold: float = 0.95,
+        similarity_threshold: float = 0.70,
         ttl_hours: int = 24,
         embedding_dimension: int = 1024,
     ):
@@ -43,8 +47,17 @@ class SemanticCache:
 
     def lookup(self, question_embedding: list[float]) -> dict[str, Any] | None:
         """
-        Search cache for semantically similar question.
-        Returns cached result if similarity >= threshold, else None.
+        Retrieve the nearest cached question by vector similarity.
+
+        This is STAGE 1 (recall) of the two-stage cache. It returns the single
+        nearest cached record when its cosine similarity is at or above the
+        (deliberately loose) retrieve threshold, or None if nothing is close
+        enough. The returned record ALWAYS includes the stored ``question`` and
+        the computed ``similarity`` so the caller can run STAGE 2 (an LLM
+        verification gate) before serving the answer. Because the threshold is
+        loose, a returned record is a *candidate*, not a confirmed hit -- the
+        caller must verify it (or treat a near-exact similarity as a fast-path
+        hit). See ``src/tools/cache_lookup.py``.
         """
         # Use Valkey vector similarity search (VSS)
         query_vector = np.array(question_embedding, dtype=np.float32).tobytes()
@@ -55,7 +68,7 @@ class SemanticCache:
                 "idx:queries",
                 f"(*)=>[KNN 1 @embedding $query_vec AS score]",
                 "PARAMS", "2", "query_vec", query_vector,
-                "RETURN", "3", "score", "question", "result",
+                "RETURN", "5", "score", "question", "sql", "result", "answer",
                 "SORTBY", "score",
                 "LIMIT", "0", "1",
                 "DIALECT", "2",
@@ -69,9 +82,19 @@ class SemanticCache:
                 similarity = 1 - score  # VSS returns distance, we want similarity
 
                 if similarity >= self._threshold:
-                    cached_result = json.loads(field_dict[b"result"])
                     logger.info("cache_hit", similarity=similarity)
-                    return cached_result
+                    # Return the full record so callers can read sql/result/question.
+                    # Values come back as bytes; decode and JSON-parse the result payload.
+                    def _dec(key):
+                        v = field_dict.get(key)
+                        return v.decode() if isinstance(v, (bytes, bytearray)) else v
+                    return {
+                        "question": _dec(b"question"),
+                        "sql": _dec(b"sql"),
+                        "result": json.loads(field_dict[b"result"]),
+                        "answer": _dec(b"answer"),
+                        "similarity": similarity,
+                    }
 
             logger.info("cache_miss")
             return None
@@ -86,6 +109,7 @@ class SemanticCache:
         question_embedding: list[float],
         sql: str,
         result: list[dict],
+        answer: str = "",
     ) -> None:
         """Store a question-result pair in the cache."""
         doc_id = f"query:{hashlib.sha256(question.encode()).hexdigest()[:16]}"
@@ -95,6 +119,7 @@ class SemanticCache:
             "question": question,
             "sql": sql,
             "result": json.dumps(result),
+            "answer": answer,
             "embedding": vector,
             "timestamp": int(time.time()),
         }
@@ -120,6 +145,12 @@ class SemanticCache:
                 "PREFIX", "1", "query:",
                 "SCHEMA",
                 "question", "TEXT",
+                # sql and result are stored on the hash and returned by lookup().
+                # They must be declared in the index schema, otherwise FT.SEARCH
+                # RETURN fails with "Unknown field found: result".
+                "sql", "TEXT",
+                "result", "TEXT",
+                "answer", "TEXT",
                 "embedding", "VECTOR", "FLAT", "6",
                     "TYPE", "FLOAT32",
                     "DIM", str(self._dimension),

@@ -1,0 +1,120 @@
+{
+  "description": "Labeled paraphrase-pair evaluation set for measuring semantic-cache hit rate and false-positive rate at varying similarity thresholds. Each 'base' question is treated as already cached. 'paraphrases' SHOULD match the base (true positives if a hit is returned). 'distractors' share vocabulary/topic but have a DIFFERENT intent and should NOT match the base (false positives if a hit is returned).",
+  "schema": "risk-analytics (counterparties, portfolios, counterparty_exposure, trades)",
+  "pairs": [
+    {
+      "id": "exposure_apac",
+      "base": "What is our total exposure to APAC counterparties?",
+      "paraphrases": [
+        "Show me total APAC counterparty exposure",
+        "How much exposure do we have to counterparties in Asia-Pacific?",
+        "Total exposure for APAC region counterparties",
+        "What's our aggregate exposure across APAC counterparties?"
+      ],
+      "distractors": [
+        "What is our total exposure to EMEA counterparties?",
+        "How many APAC counterparties do we have?",
+        "What is our total exposure by asset class?"
+      ]
+    },
+    {
+      "id": "top10_counterparties",
+      "base": "Who are our top 10 counterparties by exposure?",
+      "paraphrases": [
+        "List the 10 largest counterparties by exposure",
+        "Show top ten counterparties ranked by exposure",
+        "Which counterparties have the highest exposure? Top 10.",
+        "Rank our biggest 10 counterparties by total exposure"
+      ],
+      "distractors": [
+        "Who are our top 10 counterparties by number of trades?",
+        "Who are our bottom 10 counterparties by exposure?",
+        "What are our top 10 portfolios by exposure?"
+      ]
+    },
+    {
+      "id": "uncollateralized_hy",
+      "base": "How much uncollateralized exposure do we have to sub-investment-grade counterparties?",
+      "paraphrases": [
+        "What is our uncollateralized exposure to high-yield counterparties?",
+        "Total exposure to below-investment-grade counterparties that isn't collateralized",
+        "How much of our sub-IG counterparty exposure is uncollateralized?"
+      ],
+      "distractors": [
+        "How much collateralized exposure do we have to sub-investment-grade counterparties?",
+        "How much uncollateralized exposure do we have to investment-grade counterparties?",
+        "How many sub-investment-grade counterparties do we have?"
+      ]
+    },
+    {
+      "id": "exposure_by_rating",
+      "base": "Break down exposure by risk rating",
+      "paraphrases": [
+        "Show exposure grouped by risk rating",
+        "What is our exposure per credit rating bucket?",
+        "Exposure distribution across risk ratings"
+      ],
+      "distractors": [
+        "Break down exposure by region",
+        "Break down exposure by asset class",
+        "Break down trades by risk rating"
+      ]
+    },
+    {
+      "id": "net_mtm_by_desk",
+      "base": "What is the net mark-to-market by desk?",
+      "paraphrases": [
+        "Show net MTM per trading desk",
+        "Net mark to market grouped by desk",
+        "What's our net MTM broken out by desk?"
+      ],
+      "distractors": [
+        "What is the gross mark-to-market by desk?",
+        "What is the net mark-to-market by counterparty?",
+        "How many trades does each desk have?"
+      ]
+    },
+    {
+      "id": "maturing_trades",
+      "base": "Which live trades mature in the next 90 days?",
+      "paraphrases": [
+        "Show live trades maturing within 90 days",
+        "What live trades have a maturity date in the next three months?",
+        "List active trades expiring in the next 90 days"
+      ],
+      "distractors": [
+        "Which live trades matured in the last 90 days?",
+        "Which terminated trades mature in the next 90 days?",
+        "How many live trades do we have?"
+      ]
+    },
+    {
+      "id": "active_subig_counterparties",
+      "base": "Which active counterparties are rated below investment grade?",
+      "paraphrases": [
+        "List active counterparties with a sub-investment-grade rating",
+        "Show active counterparties rated below BBB",
+        "Which of our active counterparties are high yield?"
+      ],
+      "distractors": [
+        "Which inactive counterparties are rated below investment grade?",
+        "Which active counterparties are rated investment grade?",
+        "How many active counterparties do we have?"
+      ]
+    },
+    {
+      "id": "exposure_by_region",
+      "base": "Show total exposure by region",
+      "paraphrases": [
+        "What is our exposure grouped by region?",
+        "Total exposure broken down per region",
+        "Exposure distribution across regions"
+      ],
+      "distractors": [
+        "Show total exposure by asset class",
+        "Show total number of counterparties by region",
+        "Show total trades by region"
+      ]
+    }
+  ]
+}

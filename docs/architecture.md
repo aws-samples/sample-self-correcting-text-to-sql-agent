@@ -15,18 +15,32 @@ The Text-to-SQL agent is a serverless, self-correcting system that converts natu
                      ┌────────┘          │          └────────┐
                      ▼                   ▼                   ▼
               ┌─────────────┐  ┌─────────────────┐  ┌────────────────┐
-              │ ElastiCache │  │ Bedrock KB      │  │ Bedrock LLM    │
+              │ MemoryDB │  │ Bedrock KB      │  │ Bedrock LLM    │
               │ (Sem Cache) │  │ + S3 Vectors    │  │ (Claude Sonnet)│
               └─────────────┘  └─────────────────┘  └────────────────┘
 ```
 
 ## Step-by-Step Flow
 
-### 1. Semantic Cache Lookup
-- Incoming question is embedded using Titan Embeddings V2
-- The embedding is searched against ElastiCache Valkey using vector similarity (FT.SEARCH)
-- If cosine similarity ≥ 0.95, return cached SQL + results immediately (~0.5s)
-- If cache miss, proceed to step 2
+### 1. Two-Stage Semantic Cache Lookup
+
+The cache is checked before the KB or the SQL-generation LLM. It runs in two stages
+because embedding similarity alone cannot separate genuine paraphrases from
+questions that share vocabulary but ask for the opposite thing.
+
+**Stage 1 — recall (embedding):**
+- The incoming question is normalized (lowercased, leading stem stripped) and embedded with Titan Embeddings V2
+- The embedding is searched against MemoryDB (Valkey) using vector similarity (FT.SEARCH)
+- The nearest cached question is retrieved when cosine similarity ≥ `0.70` (a deliberately loose net); otherwise it is a cache miss → step 2
+
+**Stage 2 — precision (LLM verification):**
+- If the candidate's similarity ≥ `0.97` (near-exact repeat), it is served immediately with **no** LLM call (fast path, ~0.14s)
+- Otherwise a cheap, fast model (Claude Haiku) is asked one yes/no question: would the same SQL answer satisfy both the incoming and the cached question? It is instructed to watch for meaning-flipping words (active/inactive, top/bottom, next/last, collateralized/uncollateralized, counts vs sums, differing groupings)
+- Only a **YES** serves the cached answer; a **NO** is treated as a miss → step 2. Verification fails closed (any error → miss), so the agent never serves a wrong cached answer on a cache fault
+
+On a labeled eval set this design measured ~77% hit rate at 0% false positives,
+versus 0% safe hits for any single embedding threshold. See
+`benchmark/RESULTS.md`.
 
 ### 2. Metadata Retrieval (RAG)
 - Query Bedrock Knowledge Base with the natural language question
@@ -68,9 +82,16 @@ The Text-to-SQL agent is a serverless, self-correcting system that converts natu
 | Layer | Mechanism | Savings |
 |-------|-----------|---------|
 | Prompt caching | Bedrock caches system prompt + tool definitions | ~90% input token cost |
-| Semantic cache | ElastiCache Valkey serves repeated questions | ~60-70% of queries avoid LLM |
+| Semantic cache | Two-stage cache serves repeated + verified-paraphrase questions | Hits bypass the full SQL-generation pipeline; a near-exact hit costs no LLM call, a verified paraphrase costs one cheap Haiku call instead of Sonnet + correction loop |
 | S3 Vectors | Cheaper than OpenSearch for infrequent metadata queries | ~90% vector store cost |
 | Correction loop | Avoids user re-asking on failures | Reduces total interactions |
+
+> The semantic-cache saving depends on how many incoming questions repeat or
+> paraphrase earlier ones — it is a function of your traffic, not a fixed rate.
+> The stage-2 verification adds one small Haiku call on non-exact candidate hits;
+> this is far cheaper than the Sonnet SQL-generation + correction pipeline it
+> avoids, but it is not free, so the cache wins on repeated/paraphrased traffic
+> rather than on every query.
 
 ## Security
 

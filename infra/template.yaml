@@ -1,7 +1,7 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Description: >
   Text-to-SQL Agent Infrastructure
-  Deploys: S3 Vectors (table metadata KB), ElastiCache Serverless Valkey (semantic cache),
+  Deploys: S3 Vectors (table metadata KB), Amazon MemoryDB (Valkey) semantic cache,
   Bedrock Knowledge Base, S3 data source bucket, IAM roles, and VPC networking.
   
   Author: Gautam Kottur
@@ -26,11 +26,11 @@ Parameters:
 
   VpcId:
     Type: AWS::EC2::VPC::Id
-    Description: VPC ID for ElastiCache and networking
+    Description: VPC ID for MemoryDB and networking
 
   SubnetIds:
     Type: List<AWS::EC2::Subnet::Id>
-    Description: Subnet IDs for ElastiCache (minimum 2, across AZs)
+    Description: Subnet IDs for MemoryDB (minimum 2, across AZs)
 
   VpcCidr:
     Type: String
@@ -53,12 +53,24 @@ Parameters:
     Description: Embedding dimension (must match model output)
     AllowedValues: [256, 384, 512, 1024, 1536]
 
-  CacheMaxMemoryGb:
-    Type: Number
-    Default: 5
-    Description: Maximum memory (GB) for ElastiCache Serverless semantic cache
-    MinValue: 1
-    MaxValue: 100
+  VerifyModelId:
+    Type: String
+    Default: us.anthropic.claude-haiku-4-5-20251001-v1:0
+    Description: >-
+      Bedrock model for the two-stage cache's stage-2 verification gate (a cheap
+      yes/no match check). Defaults to a cross-region inference profile for
+      Claude Haiku. The agent role is granted invoke on both the inference
+      profile and the underlying Anthropic foundation models.
+
+  CacheNodeType:
+    Type: String
+    Default: db.t4g.small
+    Description: MemoryDB node type for the semantic cache (db.t4g.small is the smallest; supports vector search)
+    AllowedValues:
+      - db.t4g.small
+      - db.t4g.medium
+      - db.r7g.large
+      - db.r7g.xlarge
 
   # --- Database Engine Selection ---
   DatabaseEngine:
@@ -344,12 +356,12 @@ Resources:
     DependsOn: TableMetadataKnowledgeBase
 
   # ---------------------------------------------------------------------------
-  # ELASTICACHE SERVERLESS (Valkey) - Semantic Cache
+  # AMAZON MEMORYDB (Valkey) - Semantic Cache with vector search
   # ---------------------------------------------------------------------------
   CacheSecurityGroup:
     Type: AWS::EC2::SecurityGroup
     Properties:
-      GroupDescription: Security group for Text-to-SQL semantic cache (ElastiCache Valkey)
+      GroupDescription: Security group for Text-to-SQL semantic cache (Amazon MemoryDB)
       GroupName: !Sub ${ProjectName}-cache-sg
       VpcId: !Ref VpcId
       SecurityGroupIngress:
@@ -380,22 +392,36 @@ Resources:
       SourceSecurityGroupId: !Ref CacheSecurityGroup
       Description: Allow Text-to-SQL agent to connect to database
 
-  SemanticCache:
-    Type: AWS::ElastiCache::ServerlessCache
+  CacheSubnetGroup:
+    Type: AWS::MemoryDB::SubnetGroup
     Properties:
-      ServerlessCacheName: !Sub ${ProjectName}-semantic-cache
+      SubnetGroupName: !Sub ${ProjectName}-cache-subnets
+      Description: Subnet group for the Text-to-SQL semantic cache (MemoryDB)
+      SubnetIds: !Ref SubnetIds
+
+  # Amazon MemoryDB for Valkey. Chosen over ElastiCache Serverless because the
+  # vector search module (FT.CREATE / FT.SEARCH) required for semantic similarity
+  # is available on MemoryDB but NOT on ElastiCache Serverless.
+  SemanticCache:
+    Type: AWS::MemoryDB::Cluster
+    Properties:
+      ClusterName: !Sub ${ProjectName}-semantic-cache
+      Description: Semantic cache (vector search) for frequently asked Text-to-SQL queries
       Engine: valkey
-      MajorEngineVersion: "8"
-      Description: Semantic cache for frequently asked Text-to-SQL queries
+      EngineVersion: "7.3"
+      NodeType: !Ref CacheNodeType
+      NumShards: 1
+      NumReplicasPerShard: 0
+      TLSEnabled: true
+      ACLName: open-access
+      # Vector search (FT.* commands) is only enabled when the cluster uses the
+      # search-enabled parameter group. Without this, FT.CREATE fails with
+      # "Vector Search is not supported on this cluster configuration".
+      # Requires a single-shard cluster (NumShards: 1 above).
+      ParameterGroupName: default.memorydb-valkey7.search
+      SubnetGroupName: !Ref CacheSubnetGroup
       SecurityGroupIds:
         - !Ref CacheSecurityGroup
-      SubnetIds: !Ref SubnetIds
-      CacheUsageLimits:
-        DataStorage:
-          Maximum: !Ref CacheMaxMemoryGb
-          Unit: GB
-        ECPUPerSecond:
-          Maximum: 5000
       SnapshotRetentionLimit: 7
       Tags:
         - Key: Project
@@ -520,6 +546,20 @@ Resources:
                 Resource:
                   - !Sub arn:aws:bedrock:${AWS::Region}::foundation-model/anthropic.claude-sonnet-4-20250514-v1:0
                   - !Sub arn:aws:bedrock:${AWS::Region}::foundation-model/${EmbeddingModelId}
+              # Invoke the stage-2 cache verification model (Claude Haiku).
+              # VerifyModelId defaults to a cross-region ("us.") inference
+              # profile, so the role needs invoke on the inference-profile ARN
+              # in this account AND on the underlying foundation model in each
+              # region the profile can route to (us-east-1, us-east-2, us-west-2).
+              - Effect: Allow
+                Action:
+                  - bedrock:InvokeModel
+                  - bedrock:InvokeModelWithResponseStream
+                Resource:
+                  - !Sub arn:aws:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/${VerifyModelId}
+                  - arn:aws:bedrock:us-east-1::foundation-model/anthropic.claude-haiku-4-5-20251001-v1:0
+                  - arn:aws:bedrock:us-east-2::foundation-model/anthropic.claude-haiku-4-5-20251001-v1:0
+                  - arn:aws:bedrock:us-west-2::foundation-model/anthropic.claude-haiku-4-5-20251001-v1:0
               # Retrieve from Knowledge Base
               - Effect: Allow
                 Action:
@@ -527,12 +567,13 @@ Resources:
                   - bedrock:RetrieveAndGenerate
                 Resource:
                   - !GetAtt TableMetadataKnowledgeBase.KnowledgeBaseArn
-              # ElastiCache access (semantic cache)
+              # MemoryDB access (semantic cache). Connection is over the network
+              # (security group); no data-plane IAM action is required for open-access ACL.
               - Effect: Allow
                 Action:
-                  - elasticache:Connect
+                  - memorydb:DescribeClusters
                 Resource:
-                  - !Sub arn:aws:elasticache:${AWS::Region}:${AWS::AccountId}:serverlesscache:${ProjectName}-semantic-cache
+                  - !Sub arn:aws:memorydb:${AWS::Region}:${AWS::AccountId}:cluster/${ProjectName}-semantic-cache
               # CloudWatch Logs
               - Effect: Allow
                 Action:
@@ -600,14 +641,17 @@ Outputs:
     Value: !GetAtt VectorIndex.IndexArn
 
   SemanticCacheEndpoint:
-    Description: ElastiCache Serverless (Valkey) endpoint for semantic cache
-    Value: !GetAtt SemanticCache.Endpoint.Address
+    Description: Amazon MemoryDB (Valkey) cluster endpoint for semantic cache
+    Value: !GetAtt SemanticCache.ClusterEndpoint.Address
     Export:
       Name: !Sub ${ProjectName}-cache-endpoint
 
   SemanticCachePort:
-    Description: ElastiCache port
-    Value: !GetAtt SemanticCache.Endpoint.Port
+    Description: MemoryDB port (fixed at 6379)
+    # MemoryDB's ClusterEndpoint.Port GetAtt returns a number, which is invalid in
+    # Outputs (and cannot be coerced via Fn::Sub). MemoryDB always listens on 6379,
+    # matching the security group rule above, so we emit the constant as a string.
+    Value: "6379"
 
   AgentExecutionRoleArn:
     Description: IAM role ARN for agent execution (use in AgentCore Runtime or Lambda config)

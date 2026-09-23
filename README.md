@@ -1,6 +1,6 @@
 # Self-Correcting Text-to-SQL Agent
 
-A self-correcting Text-to-SQL agent built with **Strands Agents SDK** and **Amazon Bedrock AgentCore**. Translates natural language questions into SQL, executes against your data warehouse, and iteratively corrects errors — with a semantic cache that eliminates 60-70% of redundant LLM calls.
+A self-correcting Text-to-SQL agent built with **Strands Agents SDK** and **Amazon Bedrock AgentCore**. Translates natural language questions into SQL, executes against your data warehouse, and iteratively corrects errors — with a **two-stage semantic cache** that serves repeated and paraphrased questions without re-running the SQL-generation pipeline.
 
 Supports **Snowflake**, **Amazon Redshift**, and **Amazon RDS** (PostgreSQL/MySQL).
 
@@ -8,12 +8,39 @@ Supports **Snowflake**, **Amazon Redshift**, and **Amazon RDS** (PostgreSQL/MySQ
 
 ```
 User (Natural Language Question)
-    → [1] Semantic Cache (ElastiCache Valkey) → Cache Hit? → Return cached result (~0.5s)
+    → [1] Two-stage semantic cache (MemoryDB (Valkey)):
+          stage 1 embedding recall (cosine ≥ 0.70) → stage 2 LLM verify (Haiku)
+          → verified hit? → return cached answer (LLM SQL pipeline bypassed)
     → [2] Cache Miss → RAG Retrieval (Bedrock KB + S3 Vectors) → Table Metadata
     → [3] SQL Generation (Bedrock Claude Sonnet 4)
     → [4] Execute against DB → Error? → Correction Loop (max 3 retries)
     → [5] Cache Write-Through → Return result to user
 ```
+
+### Two-stage cache — why two stages
+
+A cache keyed on embedding similarity alone cannot be both safe and useful in
+this domain. Measured on a labeled eval set, genuine paraphrases embed at cosine
+~0.75–0.93 with Titan Embeddings V2, while antonym/negation distractors that
+share vocabulary but ask for the opposite thing ("inactive" vs "active",
+"bottom 10" vs "top 10", "matured in the last 90 days" vs "mature in the next
+90 days") embed as high as 0.92–0.95. **No single similarity threshold separates
+them** — a threshold loose enough to catch paraphrases also serves wrong answers.
+
+So the cache uses two stages:
+
+1. **Stage 1 — recall (embedding).** Embed the question (with light
+   normalization) and retrieve the nearest cached question at a deliberately
+   loose cosine threshold (`0.70`). This casts a wide net that includes real
+   paraphrases and some distractors.
+2. **Stage 2 — precision (LLM verification).** A cheap, fast model
+   (Claude Haiku) answers one yes/no question: would the same SQL answer satisfy
+   both questions? Only a **YES** serves the cached answer. A near-exact match
+   (cosine ≥ `0.97`) skips this call and is served directly (fast path).
+
+On the eval set this took the cache from an unusable **0%** safe hit rate
+(single threshold at 0.95) to **~77% hit rate at 0% false positives**. See
+[benchmark/RESULTS.md](benchmark/RESULTS.md) for the full four-design comparison.
 
 ### AWS Services Used
 
@@ -22,9 +49,10 @@ User (Natural Language Question)
 | **Amazon Bedrock AgentCore Runtime** | Serverless agent hosting |
 | **Strands Agents SDK** | Agent orchestration & tool-use |
 | **Amazon Bedrock** (Claude Sonnet 4) | NL understanding + SQL generation |
+| **Amazon Bedrock** (Claude Haiku) | Stage-2 cache-match verification (cheap yes/no gate) |
 | **Amazon Bedrock Knowledge Bases** | RAG over table metadata |
 | **Amazon S3 Vectors** | Cost-optimized vector store for KB |
-| **Amazon ElastiCache Serverless (Valkey)** | Semantic cache (vector similarity search) |
+| **Amazon MemoryDB (Valkey)** | Semantic cache (vector similarity search) |
 | **Amazon Bedrock Prompt Caching** | Caches stable system prompt (~90% token savings) |
 | **AgentCore Memory** | Multi-turn conversation context |
 | **AgentCore Observability** | End-to-end tracing & audit trail |
@@ -50,7 +78,7 @@ self-correcting-text-to-sql-agent-with-strands/
 │   │   ├── redshift_conn.py
 │   │   └── rds_conn.py           # PostgreSQL + MySQL
 │   ├── cache/
-│   │   └── semantic_cache.py      # ElastiCache Valkey vector similarity client
+│   │   └── semantic_cache.py      # MemoryDB (Valkey) vector similarity client
 │   ├── prompts/
 │   │   └── system_prompt.txt      # Engine-aware system prompt template
 │   └── tools/                     # Strands agent tools
@@ -92,7 +120,7 @@ self-correcting-text-to-sql-agent-with-strands/
 - Docker (for AgentCore Runtime deployment)
 - **Amazon Bedrock model access enabled** in your region for `anthropic.claude-sonnet-4-20250514-v1:0` and `amazon.titan-embed-text-v2:0` (Bedrock console → *Model access*). Knowledge Base creation fails without this.
 - A **region that supports Amazon S3 Vectors** (e.g. `us-east-1`)
-- An existing **VPC with at least 2 subnets in different AZs** (required by ElastiCache Serverless)
+- An existing **VPC with at least 2 subnets in different AZs** (required by Amazon MemoryDB)
 - A target database (Snowflake, Redshift, or RDS)
 
 > **Full walkthrough:** see [docs/deployment.md](docs/deployment.md) for detailed, copy-paste steps including VPC/subnet discovery, setting the DB password, and teardown. The condensed version is below.
@@ -205,19 +233,22 @@ Switch engines by changing the `DatabaseEngine` CloudFormation parameter — no 
 |----------|-------------|---------|
 | `DATABASE_ENGINE` | Target database engine | `snowflake` |
 | `KNOWLEDGE_BASE_ID` | Bedrock Knowledge Base ID | — |
-| `CACHE_ENDPOINT` | ElastiCache Valkey endpoint | — |
-| `CACHE_SIMILARITY_THRESHOLD` | Cosine similarity for cache hit | `0.95` |
+| `CACHE_ENDPOINT` | MemoryDB (Valkey) endpoint | — |
+| `CACHE_RETRIEVE_THRESHOLD` | Stage-1 cosine similarity to retrieve a candidate (loose) | `0.70` |
+| `CACHE_EXACT_MATCH_THRESHOLD` | At/above this, serve without LLM verification (fast path) | `0.97` |
+| `CACHE_VERIFICATION_ENABLED` | Enable the stage-2 LLM verification gate | `true` |
+| `CACHE_VERIFY_MODEL_ID` | Model for stage-2 verification | `us.anthropic.claude-haiku-4-5-20251001-v1:0` |
 | `MAX_CORRECTION_RETRIES` | Max SQL correction attempts | `3` |
 | `BEDROCK_MODEL_ID` | LLM for SQL generation | `anthropic.claude-sonnet-4-20250514-v1:0` |
 | `EMBEDDING_MODEL_ID` | Embedding model | `amazon.titan-embed-text-v2:0` |
 
 ## Key Design Decisions
 
-- **Cache-first**: Check semantic cache before hitting KB or LLM — serves ~60-70% of queries at sub-millisecond latency
+- **Two-stage cache-first**: Check the semantic cache before hitting the KB or the SQL-generation LLM. Stage 1 retrieves a candidate by embedding similarity (loose, `0.70`); stage 2 confirms it with a cheap Haiku yes/no call before serving. A near-exact repeat (`≥0.97`) is served with no LLM call at all. Measured at ~77% hit rate / 0% false positives on a labeled paraphrase eval set — a single embedding threshold could not do this safely.
 - **S3 Vectors for metadata**: Up to 90% cheaper than OpenSearch for this infrequent-query, static-corpus RAG workload
 - **Self-correcting loop**: Raises SQL accuracy from ~65% (single-shot) to ~92% (with up to 3 retries)
 - **Engine-agnostic connectors**: Factory pattern — swap databases via config, not code
-- **Fully serverless**: AgentCore Runtime + ElastiCache Serverless + S3 Vectors = zero infrastructure management
+- **Fully serverless**: AgentCore Runtime + Amazon MemoryDB + S3 Vectors = zero infrastructure management
 
 ## CI/CD Pipeline
 
@@ -233,12 +264,33 @@ A CI/CD pipeline is not included in this repository. The intended flow, reproduc
 
 ## Benchmarks
 
-| Metric | Without Agent | With Agent |
-|--------|--------------|------------|
-| Avg response time | N/A (manual) | ~0.5s (cache hit) / ~6s (miss) |
-| SQL accuracy | ~65% (single-shot LLM) | ~92% (with correction loop) |
-| Cache hit rate | N/A | ~60-70% after warm-up |
-| Cost per query | $0.03-0.05 | $0.005 (blended) |
+Measured on a labeled evaluation set (8 base questions, 26 paraphrases, 24
+antonym/negation distractors) and a small end-to-end run. These are honest,
+reproducible numbers on a modest sample — not extrapolated production rates. See
+[benchmark/RESULTS.md](benchmark/RESULTS.md) for methodology and the full data.
+
+**Cache design comparison (paraphrase eval set):**
+
+| Cache design | Hit rate | False-positive rate |
+|--------------|----------|---------------------|
+| Single threshold, Titan @0.95 | 0% | 0% |
+| Single threshold, Titan normalized @0.93 | 15% | 0% |
+| Cohere Embed v3 (best point) | 19% | 8% |
+| **Two-stage (Titan recall @0.70 + Haiku verify)** | **77%** | **0%** |
+
+**End-to-end (8-question set, Claude Sonnet 4.5):**
+
+| Metric | Value |
+|--------|-------|
+| SQL accuracy | 8/8 correct (cold run) |
+| Cold latency (cache miss, full pipeline) | ~17.4s avg |
+| Warm latency (near-exact fast-path hit) | ~0.14s (~120× faster) |
+| Verified paraphrase hit (stage-2 Haiku) | adds ~0.6s vs a fast-path hit; still far below the cold path |
+
+> Caveats: the eval set is small (50 probes) and measures the embedding +
+> verification behavior on labeled pairs, not a production hit rate on live
+> traffic. The 120× warm figure is a best case (near-exact repeats). Numbers
+> will vary with your data, question mix, and model versions.
 
 ## Documentation
 
@@ -248,6 +300,7 @@ A CI/CD pipeline is not included in this repository. The intended flow, reproduc
 - [Supported Databases](docs/supported_databases.md) — engine-specific notes and limitations
 - [Observability](docs/observability.md) — tracing, metrics, and alarms
 
-## Author
+## Contributing
 
-Gautam Kottur (gautamsk@amazon.com)
+Contributions are welcome — see [CONTRIBUTING.md](CONTRIBUTING.md). For questions
+or issues, please open a GitHub issue on this repository.

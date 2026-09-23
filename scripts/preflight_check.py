@@ -64,7 +64,7 @@ try:
     ident = boto3.client("sts").get_caller_identity()
     check("AWS credentials valid", True, f"account {ident['Account']}")
 except Exception as e:
-    check("AWS credentials valid", False, f"{type(e).__name__}: run mwinit / set Isengard creds")
+    check("AWS credentials valid", False, f"{type(e).__name__}: configure AWS credentials (e.g. aws sso login or aws configure)")
 
 # 4. Secret is reachable and engine matches
 print("\n4. Database secret")
