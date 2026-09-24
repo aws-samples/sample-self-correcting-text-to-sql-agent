@@ -3,9 +3,10 @@
 
 Reads a parameter file in the CloudFormation
 ``{"Parameters": [{"ParameterKey": ..., "ParameterValue": ...}]}`` shape and
-converts it to the ``Key=Value`` overrides that ``aws cloudformation deploy``
-expects, then runs the deploy. This avoids the ``jq``/``make`` dependency and
-the ``--parameter-overrides file://`` pitfall (that syntax only works with
+deploys the stack via the AWS SDK for Python (boto3) using a change set --
+create-or-update, execute, and wait. Using boto3 directly avoids shelling out
+to the AWS CLI (no ``aws`` binary dependency, no external process), and sidesteps the
+``--parameter-overrides file://`` pitfall (that CLI syntax only works with
 ``create-stack``/``update-stack``, not ``deploy``).
 
 Usage:
@@ -13,38 +14,38 @@ Usage:
     python scripts/deploy.py --env dev --profile myprofile --region us-east-1
     python scripts/deploy.py --params infra/parameters/dev.json --stack-name my-stack
 
-Requires: Python 3.8+ and the AWS CLI v2 on PATH.
+Requires: Python 3.8+ and boto3 (pip install boto3).
 """
 from __future__ import annotations
 
 import argparse
 import json
 import re
-import shutil
-import subprocess
 import sys
+import time
 from pathlib import Path
+
+import boto3
+from botocore.exceptions import ClientError
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 TEMPLATE = REPO_ROOT / "infra" / "template.yaml"
 
-# Strict patterns for the only externally-supplied values that reach the AWS CLI.
-# The command is invoked as an argv list (never a shell string), so there is no
-# shell to inject into; these validators are defense-in-depth so a malformed
-# flag fails fast with a clear message rather than reaching the subprocess.
+# Strict patterns for the only externally-supplied values used in the request.
+# These are defense-in-depth so a malformed flag fails fast with a clear message.
 _STACK_RE = re.compile(r"^[A-Za-z][A-Za-z0-9-]{0,127}$")   # CloudFormation stack-name rules
 _PROFILE_RE = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
 _REGION_RE = re.compile(r"^[a-z]{2}-[a-z]+-\d$")
-_OVERRIDE_RE = re.compile(r"^[A-Za-z0-9]+=[\w./:,-]*$")     # Key=Value, no shell metachars
 
-def _require(pattern: re.Pattern, value: str, label: str) -> str:
+
+def _require(pattern: "re.Pattern[str]", value: str, label: str) -> str:
     if not pattern.match(value):
         sys.exit(f"ERROR: invalid {label!r}: {value!r}")
     return value
 
 
-def load_overrides(params_path: Path) -> list[str]:
-    """Return CloudFormation params as ['Key=Value', ...] for --parameter-overrides."""
+def load_parameters(params_path: Path) -> list[dict]:
+    """Return CloudFormation params as [{'ParameterKey':..., 'ParameterValue':...}, ...]."""
     try:
         data = json.loads(params_path.read_text(encoding="utf-8"))
     except FileNotFoundError:
@@ -56,16 +57,16 @@ def load_overrides(params_path: Path) -> list[str]:
     if not isinstance(params, list):
         sys.exit(f"ERROR: {params_path} must contain a top-level 'Parameters' list.")
 
-    overrides: list[str] = []
+    parameters: list[dict] = []
     placeholders: list[str] = []
     for item in params:
         key = item.get("ParameterKey")
         value = item.get("ParameterValue")
         if key is None or value is None:
             sys.exit(f"ERROR: each entry needs ParameterKey and ParameterValue: {item}")
-        overrides.append(f"{key}={value}")
+        parameters.append({"ParameterKey": str(key), "ParameterValue": str(value)})
         if "REPLACE_ME" in str(value):
-            placeholders.append(key)
+            placeholders.append(str(key))
 
     if placeholders:
         print(
@@ -73,7 +74,79 @@ def load_overrides(params_path: Path) -> list[str]:
             "likely fail:\n  " + ", ".join(placeholders),
             file=sys.stderr,
         )
-    return overrides
+    return parameters
+
+
+def _stack_exists(cfn, stack_name: str) -> bool:
+    """True if the stack exists in a non-REVIEW state (mirrors `deploy` behavior)."""
+    try:
+        resp = cfn.describe_stacks(StackName=stack_name)
+    except ClientError as exc:
+        if "does not exist" in str(exc):
+            return False
+        raise
+    statuses = {s["StackStatus"] for s in resp.get("Stacks", [])}
+    # A stack left in REVIEW_IN_PROGRESS (from a create change set never executed)
+    # must be treated as not-yet-created, exactly as `aws cloudformation deploy` does.
+    return statuses != {"REVIEW_IN_PROGRESS"} and bool(statuses)
+
+
+def deploy(cfn, stack_name: str, template_body: str, parameters: list[dict]) -> int:
+    """Create-or-update via a change set, execute it, and wait. Returns an exit code."""
+    exists = _stack_exists(cfn, stack_name)
+    change_set_type = "UPDATE" if exists else "CREATE"
+    change_set_name = f"{stack_name}-cs-{int(time.time())}"
+
+    cfn.create_change_set(
+        StackName=stack_name,
+        TemplateBody=template_body,
+        Parameters=parameters,
+        Capabilities=["CAPABILITY_NAMED_IAM"],
+        ChangeSetType=change_set_type,
+        ChangeSetName=change_set_name,
+    )
+
+    # Wait for the change set to be created; tolerate the "no changes" case
+    # the same way `aws cloudformation deploy --no-fail-on-empty-changeset` does.
+    waiter = cfn.get_waiter("change_set_create_complete")
+    try:
+        waiter.wait(
+            ChangeSetName=change_set_name,
+            StackName=stack_name,
+            WaiterConfig={"Delay": 5, "MaxAttempts": 120},
+        )
+    except Exception:
+        desc = cfn.describe_change_set(ChangeSetName=change_set_name, StackName=stack_name)
+        reason = desc.get("StatusReason", "")
+        if "didn't contain changes" in reason or "No updates are to be performed" in reason:
+            print("No changes to deploy (empty change set). Nothing to do.")
+            cfn.delete_change_set(ChangeSetName=change_set_name, StackName=stack_name)
+            if not exists:
+                # A CREATE that produced no changes leaves an empty REVIEW stack; clean it up.
+                try:
+                    cfn.delete_stack(StackName=stack_name)
+                except ClientError:
+                    pass
+            return 0
+        print(f"ERROR: change set failed to create: {reason}", file=sys.stderr)
+        return 1
+
+    cfn.execute_change_set(ChangeSetName=change_set_name, StackName=stack_name)
+
+    print(f"Executing change set ({change_set_type}); waiting for completion...")
+    complete_waiter = cfn.get_waiter(
+        "stack_update_complete" if exists else "stack_create_complete"
+    )
+    try:
+        complete_waiter.wait(
+            StackName=stack_name, WaiterConfig={"Delay": 15, "MaxAttempts": 240}
+        )
+    except Exception as exc:
+        print(f"ERROR: stack {change_set_type} did not complete cleanly: {exc}", file=sys.stderr)
+        return 1
+
+    print(f"Stack '{stack_name}' {change_set_type} complete.")
+    return 0
 
 
 def main() -> int:
@@ -85,12 +158,12 @@ def main() -> int:
     )
     parser.add_argument("--params", help="Explicit path to a parameter JSON file.")
     parser.add_argument("--stack-name", help="Override the stack name.")
-    parser.add_argument("--profile", help="AWS CLI profile.")
+    parser.add_argument("--profile", help="AWS profile.")
     parser.add_argument("--region", help="AWS region.")
     parser.add_argument(
         "--dry-run",
         action="store_true",
-        help="Print the aws command instead of running it.",
+        help="Print the planned deploy instead of executing it.",
     )
     args = parser.parse_args()
 
@@ -110,35 +183,25 @@ def main() -> int:
         parser.error("--stack-name is required when using --params without --env")
     _require(_STACK_RE, stack_name, "stack name")
 
-    if not shutil.which("aws"):
-        sys.exit("ERROR: the AWS CLI ('aws') was not found on PATH. Install AWS CLI v2.")
+    profile = _require(_PROFILE_RE, args.profile, "profile") if args.profile else None
+    region = _require(_REGION_RE, args.region, "region") if args.region else None
 
-    overrides = load_overrides(params_path)
-    for ov in overrides:
-        _require(_OVERRIDE_RE, ov, "parameter override")
-
-    cmd = [
-        "aws", "cloudformation", "deploy",
-        "--template-file", str(TEMPLATE),
-        "--stack-name", stack_name,
-        "--parameter-overrides", *overrides,
-        "--capabilities", "CAPABILITY_NAMED_IAM",
-        "--no-fail-on-empty-changeset",
-    ]
-    if args.profile:
-        cmd += ["--profile", _require(_PROFILE_RE, args.profile, "profile")]
-    if args.region:
-        cmd += ["--region", _require(_REGION_RE, args.region, "region")]
+    parameters = load_parameters(params_path)
+    template_body = TEMPLATE.read_text(encoding="utf-8")
 
     print(f"Deploying stack '{stack_name}' from {params_path.name}")
     if args.dry_run:
-        # Shell-agnostic preview of the command.
-        print(" ".join(f'"{c}"' if " " in c else c for c in cmd))
+        print(f"  region:  {region or '(default from environment/profile)'}")
+        print(f"  profile: {profile or '(default)'}")
+        print(f"  template: {TEMPLATE}")
+        print("  parameters:")
+        for p in parameters:
+            print(f"    {p['ParameterKey']}={p['ParameterValue']}")
         return 0
 
-    # argv list + shell=False: no shell interpretation, and every externally-
-    # supplied token above was validated against a strict allowlist pattern.
-    return subprocess.run(cmd, shell=False).returncode  # noqa: S603
+    session = boto3.Session(profile_name=profile, region_name=region)
+    cfn = session.client("cloudformation")
+    return deploy(cfn, stack_name, template_body, parameters)
 
 
 if __name__ == "__main__":

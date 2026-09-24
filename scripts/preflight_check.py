@@ -98,7 +98,6 @@ try:
     creds = s.get_db_credentials()
     if s.database_engine == "rds-postgresql":
         import psycopg2
-        from psycopg2 import sql as _pgsql
         conn = psycopg2.connect(
             host=creds["host"], port=creds.get("port", 5432),
             dbname=creds["database"], user=creds["user"],
@@ -106,14 +105,18 @@ try:
             connect_timeout=10,
         )
         cur = conn.cursor()
-        # Fixed allowlist of table names — never user input. We still avoid string
-        # interpolation into SQL and use psycopg2.sql.Identifier for safe quoting.
-        _ALLOWED_TABLES = ("counterparties", "portfolios", "counterparty_exposure", "trades")
-        for tbl in _ALLOWED_TABLES:
-            query = _pgsql.SQL("SELECT COUNT(*) FROM {}.{}").format(
-                _pgsql.Identifier("public"), _pgsql.Identifier(tbl)
-            )
-            cur.execute(query)
+        # Each check uses a fully static SQL string literal — no variables, no
+        # interpolation, no user input. The table set is fixed and known at author
+        # time, so we enumerate the queries as constants rather than building SQL
+        # from a name at runtime. This is the safest possible form (nothing to inject).
+        table_counts = (
+            ("counterparties", "SELECT COUNT(*) FROM public.counterparties"),
+            ("portfolios", "SELECT COUNT(*) FROM public.portfolios"),
+            ("counterparty_exposure", "SELECT COUNT(*) FROM public.counterparty_exposure"),
+            ("trades", "SELECT COUNT(*) FROM public.trades"),
+        )
+        for tbl, count_sql in table_counts:
+            cur.execute(count_sql)
             n = cur.fetchone()[0]
             check(f"  table {tbl} has rows", n > 0, f"{n} rows")
         conn.close()
