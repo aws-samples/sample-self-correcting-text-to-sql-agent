@@ -116,7 +116,7 @@ self-correcting-text-to-sql-agent-with-strands/
 ### Prerequisites
 
 - AWS CLI v2 configured with credentials (`aws sts get-caller-identity` should succeed)
-- Python 3.11+ (the deploy helper `scripts/deploy.py` runs on macOS, Linux, and Windows)
+- Python 3.11+ with `boto3` installed (`pip install -r requirements.txt`) — the deploy helper `scripts/deploy.py` uses the AWS SDK directly and runs on macOS, Linux, and Windows
 - Docker (for AgentCore Runtime deployment)
 - **Amazon Bedrock model access enabled** in your region for `anthropic.claude-sonnet-4-20250514-v1:0` and `amazon.titan-embed-text-v2:0` (Bedrock console → *Model access*). Knowledge Base creation fails without this.
 - A **region that supports Amazon S3 Vectors** (e.g. `us-east-1`)

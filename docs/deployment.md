@@ -23,10 +23,10 @@ Install / confirm on your machine:
 | Requirement | Check |
 |---|---|
 | AWS CLI v2 | `aws --version` |
-| Python 3.11+ (runs the cross-platform deploy helper) | `python --version` |
+| Python 3.11+ with boto3 (runs the cross-platform deploy helper) | `python --version` and `python -c "import boto3"` |
 | Docker (only for AgentCore Runtime) | `docker --version` |
 
-The deploy helper `scripts/deploy.py` is pure Python and needs no extra tools (no `jq`, no `make`). It works identically on macOS, Linux, and Windows.
+The deploy helper `scripts/deploy.py` is pure Python and deploys via the AWS SDK (boto3) — no `jq`, no `make`, and no AWS CLI needed for the deploy step itself (it calls the CloudFormation API directly through a change set). Install `boto3` first with `pip install -r requirements.txt`. It works identically on macOS, Linux, and Windows. (The AWS CLI is still handy for the verification and secret-setup commands below.)
 
 In your AWS account:
 
