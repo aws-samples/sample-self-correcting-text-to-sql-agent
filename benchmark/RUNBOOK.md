@@ -89,9 +89,11 @@ aws secretsmanager put-secret-value \
     "database": "analytics_db",
     "schema": "public",
     "user": "agent_user",
-    "password": "ChangeMe_Str0ng!"
+    "password": "<YOUR-DB-PASSWORD>"
   }'
 ```
+
+> Replace `<YOUR-DB-PASSWORD>` with a strong, unique password you generate yourself. Do not reuse the literal placeholder. Store it only in AWS Secrets Manager (as above) — never commit it to source or paste it into shared docs.
 
 ---
 

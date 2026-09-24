@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -26,6 +27,20 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 TEMPLATE = REPO_ROOT / "infra" / "template.yaml"
+
+# Strict patterns for the only externally-supplied values that reach the AWS CLI.
+# The command is invoked as an argv list (never a shell string), so there is no
+# shell to inject into; these validators are defense-in-depth so a malformed
+# flag fails fast with a clear message rather than reaching the subprocess.
+_STACK_RE = re.compile(r"^[A-Za-z][A-Za-z0-9-]{0,127}$")   # CloudFormation stack-name rules
+_PROFILE_RE = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
+_REGION_RE = re.compile(r"^[a-z]{2}-[a-z]+-\d$")
+_OVERRIDE_RE = re.compile(r"^[A-Za-z0-9]+=[\w./:,-]*$")     # Key=Value, no shell metachars
+
+def _require(pattern: re.Pattern, value: str, label: str) -> str:
+    if not pattern.match(value):
+        sys.exit(f"ERROR: invalid {label!r}: {value!r}")
+    return value
 
 
 def load_overrides(params_path: Path) -> list[str]:
@@ -93,11 +108,14 @@ def main() -> int:
     stack_name = args.stack_name or (f"text-to-sql-agent-{args.env}" if args.env else None)
     if not stack_name:
         parser.error("--stack-name is required when using --params without --env")
+    _require(_STACK_RE, stack_name, "stack name")
 
     if not shutil.which("aws"):
         sys.exit("ERROR: the AWS CLI ('aws') was not found on PATH. Install AWS CLI v2.")
 
     overrides = load_overrides(params_path)
+    for ov in overrides:
+        _require(_OVERRIDE_RE, ov, "parameter override")
 
     cmd = [
         "aws", "cloudformation", "deploy",
@@ -108,9 +126,9 @@ def main() -> int:
         "--no-fail-on-empty-changeset",
     ]
     if args.profile:
-        cmd += ["--profile", args.profile]
+        cmd += ["--profile", _require(_PROFILE_RE, args.profile, "profile")]
     if args.region:
-        cmd += ["--region", args.region]
+        cmd += ["--region", _require(_REGION_RE, args.region, "region")]
 
     print(f"Deploying stack '{stack_name}' from {params_path.name}")
     if args.dry_run:
@@ -118,7 +136,9 @@ def main() -> int:
         print(" ".join(f'"{c}"' if " " in c else c for c in cmd))
         return 0
 
-    return subprocess.run(cmd).returncode
+    # argv list + shell=False: no shell interpretation, and every externally-
+    # supplied token above was validated against a strict allowlist pattern.
+    return subprocess.run(cmd, shell=False).returncode  # noqa: S603
 
 
 if __name__ == "__main__":

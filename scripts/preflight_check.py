@@ -98,6 +98,7 @@ try:
     creds = s.get_db_credentials()
     if s.database_engine == "rds-postgresql":
         import psycopg2
+        from psycopg2 import sql as _pgsql
         conn = psycopg2.connect(
             host=creds["host"], port=creds.get("port", 5432),
             dbname=creds["database"], user=creds["user"],
@@ -105,8 +106,14 @@ try:
             connect_timeout=10,
         )
         cur = conn.cursor()
-        for tbl in ["counterparties", "portfolios", "counterparty_exposure", "trades"]:
-            cur.execute(f"SELECT COUNT(*) FROM public.{tbl}")
+        # Fixed allowlist of table names — never user input. We still avoid string
+        # interpolation into SQL and use psycopg2.sql.Identifier for safe quoting.
+        _ALLOWED_TABLES = ("counterparties", "portfolios", "counterparty_exposure", "trades")
+        for tbl in _ALLOWED_TABLES:
+            query = _pgsql.SQL("SELECT COUNT(*) FROM {}.{}").format(
+                _pgsql.Identifier("public"), _pgsql.Identifier(tbl)
+            )
+            cur.execute(query)
             n = cur.fetchone()[0]
             check(f"  table {tbl} has rows", n > 0, f"{n} rows")
         conn.close()
