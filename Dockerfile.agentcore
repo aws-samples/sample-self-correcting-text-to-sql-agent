@@ -1,0 +1,25 @@
+# Container image for Amazon Bedrock AgentCore Runtime.
+# AgentCore Runtime requires a linux/arm64 image that serves POST /invocations
+# and GET /ping on port 8080. Build with:
+#   docker buildx build --platform linux/arm64 -f Dockerfile.agentcore -t text-to-sql-agent:agentcore .
+FROM --platform=linux/arm64 public.ecr.aws/docker/library/python:3.11-slim
+
+WORKDIR /app
+
+RUN apt-get update && apt-get install -y --no-install-recommends gcc \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+
+COPY src/ ./src/
+COPY metadata/ ./metadata/
+
+RUN useradd -m agent && chown -R agent:agent /app
+USER agent
+
+EXPOSE 8080
+
+# opentelemetry-instrument (from aws-opentelemetry-distro) sends traces to
+# AgentCore Observability. AgentCore Runtime sets the OTEL environment variables.
+CMD ["opentelemetry-instrument", "python", "-m", "src.runtime_app"]

@@ -32,7 +32,7 @@ class Settings(BaseSettings):
     snowflake_role: str = "ANALYST_READONLY"
 
     # Bedrock
-    bedrock_model_id: str = "anthropic.claude-sonnet-4-20250514-v1:0"
+    bedrock_model_id: str = "us.anthropic.claude-sonnet-4-6"
     embedding_model_id: str = "amazon.titan-embed-text-v2:0"
     knowledge_base_id: str = ""
 

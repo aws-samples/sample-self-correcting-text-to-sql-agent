@@ -2,6 +2,11 @@
 strands-agents>=0.1.0
 boto3>=1.34.0
 
+# Amazon Bedrock AgentCore Runtime (HTTP entry point) and Observability (ADOT tracing)
+bedrock-agentcore>=0.1.0
+strands-agents[otel]>=0.1.0
+aws-opentelemetry-distro>=0.18.0
+
 # Database connectors
 snowflake-connector-python>=3.6.0
 redshift-connector>=2.1.0

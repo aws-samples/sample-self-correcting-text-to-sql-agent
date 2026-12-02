@@ -134,6 +134,21 @@ Parameters:
       Security Group ID of the RDS/Redshift cluster (to allow agent access).
       Leave empty for Snowflake (connects over internet/PrivateLink).
 
+  EnableAgentCoreRuntime:
+    Type: String
+    Default: "true"
+    AllowedValues: ["true", "false"]
+    Description: >
+      Create the resources for hosting the agent on Amazon Bedrock AgentCore Runtime
+      (ECR repository, runtime security group, and runtime execution role). The runtime
+      itself is created by scripts/deploy_agentcore.py after you push the container image.
+
+  AgentRuntimeName:
+    Type: String
+    Default: text_to_sql_agent
+    AllowedPattern: "[a-zA-Z][a-zA-Z0-9_]{0,47}"
+    Description: Name of the AgentCore Runtime (letters, numbers, underscores).
+
 # =============================================================================
 # CONDITIONS
 # =============================================================================
@@ -144,6 +159,10 @@ Conditions:
     - !Equals [!Ref DatabaseEngine, rds-postgresql]
     - !Equals [!Ref DatabaseEngine, rds-mysql]
   HasDatabaseSecurityGroup: !Not [!Equals [!Ref DatabaseSecurityGroupId, ""]]
+  UseAgentCore: !Equals [!Ref EnableAgentCoreRuntime, "true"]
+  UseAgentCoreWithDatabaseSG: !And
+    - !Condition UseAgentCore
+    - !Condition HasDatabaseSecurityGroup
 
 # =============================================================================
 # RESOURCES
@@ -544,7 +563,10 @@ Resources:
                   - bedrock:InvokeModel
                   - bedrock:InvokeModelWithResponseStream
                 Resource:
-                  - !Sub arn:aws:bedrock:${AWS::Region}::foundation-model/anthropic.claude-sonnet-4-20250514-v1:0
+                  - !Sub arn:aws:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/us.anthropic.claude-sonnet-4-6
+                  - arn:aws:bedrock:us-east-1::foundation-model/anthropic.claude-sonnet-4-6
+                  - arn:aws:bedrock:us-east-2::foundation-model/anthropic.claude-sonnet-4-6
+                  - arn:aws:bedrock:us-west-2::foundation-model/anthropic.claude-sonnet-4-6
                   - !Sub arn:aws:bedrock:${AWS::Region}::foundation-model/${EmbeddingModelId}
               # Invoke the stage-2 cache verification model (Claude Haiku).
               # VerifyModelId defaults to a cross-region ("us.") inference
@@ -612,6 +634,204 @@ Resources:
         - Key: Environment
           Value: !Ref Environment
 
+  # ---------------------------------------------------------------------------
+  # AMAZON BEDROCK AGENTCORE RUNTIME - supporting resources
+  # The runtime itself is created by scripts/deploy_agentcore.py, because it
+  # needs the container image to exist in ECR first.
+  # ---------------------------------------------------------------------------
+  AgentImageRepository:
+    Type: AWS::ECR::Repository
+    Condition: UseAgentCore
+    Properties:
+      RepositoryName: !Sub ${ProjectName}-agent
+      ImageScanningConfiguration:
+        ScanOnPush: true
+      ImageTagMutability: MUTABLE
+      EncryptionConfiguration:
+        EncryptionType: AES256
+      EmptyOnDelete: true
+      Tags:
+        - Key: Project
+          Value: !Ref ProjectName
+        - Key: Environment
+          Value: !Ref Environment
+
+  # Network interfaces that AgentCore Runtime creates in your subnets use this
+  # security group. It only needs outbound access: Valkey (6379) to the cache,
+  # the database port, and HTTPS (443) to AWS service endpoints.
+  AgentRuntimeSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Condition: UseAgentCore
+    Properties:
+      GroupDescription: AgentCore Runtime network interfaces for the Text-to-SQL agent
+      GroupName: !Sub ${ProjectName}-agentcore-runtime-sg
+      VpcId: !Ref VpcId
+      SecurityGroupEgress:
+        - IpProtocol: tcp
+          FromPort: 6379
+          ToPort: 6379
+          DestinationSecurityGroupId: !Ref CacheSecurityGroup
+          Description: Valkey (semantic cache)
+        - IpProtocol: tcp
+          FromPort: !Ref DatabasePort
+          ToPort: !Ref DatabasePort
+          CidrIp: !Ref VpcCidr
+          Description: Database inside the VPC
+        - IpProtocol: tcp
+          FromPort: 443
+          ToPort: 443
+          CidrIp: 0.0.0.0/0
+          Description: HTTPS to AWS service endpoints (through NAT or VPC endpoints)
+      Tags:
+        - Key: Name
+          Value: !Sub ${ProjectName}-agentcore-runtime-sg
+        - Key: Project
+          Value: !Ref ProjectName
+        - Key: Environment
+          Value: !Ref Environment
+
+  # Allow the runtime to reach the semantic cache.
+  CacheIngressFromAgentRuntime:
+    Type: AWS::EC2::SecurityGroupIngress
+    Condition: UseAgentCore
+    Properties:
+      GroupId: !Ref CacheSecurityGroup
+      IpProtocol: tcp
+      FromPort: 6379
+      ToPort: 6379
+      SourceSecurityGroupId: !Ref AgentRuntimeSecurityGroup
+      Description: Valkey access from AgentCore Runtime
+
+  # Allow the runtime to reach an RDS or Redshift database.
+  DatabaseIngressFromAgentRuntime:
+    Type: AWS::EC2::SecurityGroupIngress
+    Condition: UseAgentCoreWithDatabaseSG
+    Properties:
+      GroupId: !Ref DatabaseSecurityGroupId
+      IpProtocol: tcp
+      FromPort: !Ref DatabasePort
+      ToPort: !Ref DatabasePort
+      SourceSecurityGroupId: !Ref AgentRuntimeSecurityGroup
+      Description: Allow AgentCore Runtime to connect to the database
+
+  # Execution role that AgentCore Runtime assumes to run the agent. Permissions
+  # follow the AgentCore Runtime execution role guidance, plus the same Bedrock,
+  # knowledge base, and Secrets Manager access the agent already uses.
+  AgentRuntimeRole:
+    Type: AWS::IAM::Role
+    Condition: UseAgentCore
+    Properties:
+      RoleName: !Sub ${ProjectName}-agentcore-runtime-role-${AWS::Region}
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: bedrock-agentcore.amazonaws.com
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+              ArnLike:
+                aws:SourceArn: !Sub arn:aws:bedrock-agentcore:${AWS::Region}:${AWS::AccountId}:*
+      Policies:
+        - PolicyName: AgentCoreRuntimeBase
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: ECRImageAccess
+                Effect: Allow
+                Action:
+                  - ecr:BatchGetImage
+                  - ecr:GetDownloadUrlForLayer
+                Resource: !GetAtt AgentImageRepository.Arn
+              - Sid: ECRTokenAccess
+                Effect: Allow
+                Action: ecr:GetAuthorizationToken
+                Resource: "*"
+              - Effect: Allow
+                Action:
+                  - logs:DescribeLogStreams
+                  - logs:CreateLogGroup
+                Resource: !Sub arn:aws:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/bedrock-agentcore/runtimes/*
+              - Effect: Allow
+                Action: logs:PutResourcePolicy
+                Resource: !Sub arn:aws:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/bedrock-agentcore/runtimes/${AgentRuntimeName}-*
+              - Effect: Allow
+                Action: logs:DescribeLogGroups
+                Resource: !Sub arn:aws:logs:${AWS::Region}:${AWS::AccountId}:log-group:*
+              - Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !Sub arn:aws:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/bedrock-agentcore/runtimes/*:log-stream:*
+              - Sid: Tracing
+                Effect: Allow
+                Action:
+                  - xray:PutTraceSegments
+                  - xray:PutTelemetryRecords
+                  - xray:GetSamplingRules
+                  - xray:GetSamplingTargets
+                Resource: "*"
+              - Sid: Metrics
+                Effect: Allow
+                Action: cloudwatch:PutMetricData
+                Resource: "*"
+                Condition:
+                  StringEquals:
+                    cloudwatch:namespace: bedrock-agentcore
+              - Sid: WorkloadAccessToken
+                Effect: Allow
+                Action:
+                  - bedrock-agentcore:GetWorkloadAccessToken
+                  - bedrock-agentcore:GetWorkloadAccessTokenForJWT
+                Resource:
+                  - !Sub arn:aws:bedrock-agentcore:${AWS::Region}:${AWS::AccountId}:workload-identity-directory/default
+                  - !Sub arn:aws:bedrock-agentcore:${AWS::Region}:${AWS::AccountId}:workload-identity-directory/default/workload-identity/${AgentRuntimeName}-*
+        - PolicyName: AgentModelAndDataAccess
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              # SQL generation (Claude Sonnet 4.6 cross-Region inference profile) and embeddings
+              - Effect: Allow
+                Action:
+                  - bedrock:InvokeModel
+                  - bedrock:InvokeModelWithResponseStream
+                Resource:
+                  - !Sub arn:aws:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/us.anthropic.claude-sonnet-4-6
+                  - arn:aws:bedrock:us-east-1::foundation-model/anthropic.claude-sonnet-4-6
+                  - arn:aws:bedrock:us-east-2::foundation-model/anthropic.claude-sonnet-4-6
+                  - arn:aws:bedrock:us-west-2::foundation-model/anthropic.claude-sonnet-4-6
+                  - !Sub arn:aws:bedrock:${AWS::Region}::foundation-model/${EmbeddingModelId}
+              # Stage-2 cache verification (Claude Haiku cross-Region inference profile)
+              - Effect: Allow
+                Action:
+                  - bedrock:InvokeModel
+                  - bedrock:InvokeModelWithResponseStream
+                Resource:
+                  - !Sub arn:aws:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/${VerifyModelId}
+                  - arn:aws:bedrock:us-east-1::foundation-model/anthropic.claude-haiku-4-5-20251001-v1:0
+                  - arn:aws:bedrock:us-east-2::foundation-model/anthropic.claude-haiku-4-5-20251001-v1:0
+                  - arn:aws:bedrock:us-west-2::foundation-model/anthropic.claude-haiku-4-5-20251001-v1:0
+              - Effect: Allow
+                Action:
+                  - bedrock:Retrieve
+                Resource: !GetAtt TableMetadataKnowledgeBase.KnowledgeBaseArn
+              - Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource: !Ref DatabaseConnectionConfig
+              - Effect: Allow
+                Action: kms:Decrypt
+                Resource: !GetAtt SecretsEncryptionKey.Arn
+                Condition:
+                  StringEquals:
+                    kms:ViaService: !Sub secretsmanager.${AWS::Region}.amazonaws.com
+      Tags:
+        - Key: Project
+          Value: !Ref ProjectName
+        - Key: Environment
+          Value: !Ref Environment
+
 # =============================================================================
 # OUTPUTS
 # =============================================================================
@@ -672,6 +892,31 @@ Outputs:
   AgentLogGroupName:
     Description: CloudWatch Log Group for agent traces
     Value: !Ref AgentLogGroup
+
+  AgentImageRepositoryUri:
+    Condition: UseAgentCore
+    Description: ECR repository for the AgentCore Runtime container image
+    Value: !GetAtt AgentImageRepository.RepositoryUri
+
+  AgentRuntimeRoleArn:
+    Condition: UseAgentCore
+    Description: Execution role that AgentCore Runtime assumes to run the agent
+    Value: !GetAtt AgentRuntimeRole.Arn
+
+  AgentRuntimeSecurityGroupId:
+    Condition: UseAgentCore
+    Description: Security group for the AgentCore Runtime network interfaces
+    Value: !Ref AgentRuntimeSecurityGroup
+
+  AgentRuntimeSubnetIds:
+    Condition: UseAgentCore
+    Description: Subnets for the AgentCore Runtime network interfaces (the stack's SubnetIds)
+    Value: !Join [",", !Ref SubnetIds]
+
+  AgentRuntimeName:
+    Condition: UseAgentCore
+    Description: Name to use for the AgentCore Runtime
+    Value: !Ref AgentRuntimeName
 
   # --- Quick-start deployment command ---
   DeployCommand:

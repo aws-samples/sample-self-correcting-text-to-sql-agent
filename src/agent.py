@@ -11,6 +11,7 @@ the agent regenerate a full response on every turn.
 """
 
 import structlog
+from pathlib import Path
 from strands import Agent
 from strands.models.bedrock import BedrockModel
 
@@ -22,6 +23,10 @@ from src.tools.cache_lookup import cache_lookup, cache_write
 from src.tools.cache_lookup import _build_cache, _embed, _get_settings, _verified_lookup
 
 logger = structlog.get_logger()
+
+# Resolve the prompt relative to this file so the agent works no matter which
+# directory the process starts in (local CLI, benchmark, or AgentCore Runtime).
+_PROMPT_PATH = Path(__file__).resolve().parent / "prompts" / "system_prompt.txt"
 
 
 def create_agent() -> Agent:
@@ -44,7 +49,7 @@ def create_agent() -> Agent:
 
 def _load_system_prompt(settings: Settings) -> str:
     """Load system prompt with injected configuration."""
-    with open("src/prompts/system_prompt.txt") as f:
+    with open(_PROMPT_PATH, encoding="utf-8") as f:
         template = f.read()
 
     return template.format(
