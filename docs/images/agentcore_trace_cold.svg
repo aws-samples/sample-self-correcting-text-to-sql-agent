@@ -1,0 +1,129 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="798" font-family="Segoe UI, Arial, sans-serif" font-size="12">
+<rect width="1200" height="798" fill="#ffffff"/>
+<text x="16" y="26" font-size="17" font-weight="bold">AgentCore Runtime trace: cold question (cache miss, full agent)</text>
+<text x="16" y="48" fill="#333">Question: "What is the net mark-to-market by desk?"  |  trace 6b105e6838528e5f09a5039a3627b6d2  |  31 spans  |  14.56 s</text>
+<text x="16" y="68" fill="#333">Claude Sonnet 4.6 calls: 5  |  Sonnet input tokens: 71,578  |  output tokens: 1,596  |  Titan embedding calls: 4</text>
+<text x="16" y="88" fill="#777" font-size="11">Rendered from the span records in the AgentCore runtime log group (/aws/bedrock-agentcore/runtimes/&lt;runtime-id&gt;-DEFAULT, "spans" stream; unified telemetry). Not a console screenshot.</text>
+<line x1="430.0" y1="106" x2="430.0" y2="748" stroke="#eee"/>
+<text x="430.0" y="102" fill="#888" font-size="10" text-anchor="middle">0.00s</text>
+<line x1="496.0" y1="106" x2="496.0" y2="748" stroke="#eee"/>
+<text x="496.0" y="102" fill="#888" font-size="10" text-anchor="middle">1.46s</text>
+<line x1="562.0" y1="106" x2="562.0" y2="748" stroke="#eee"/>
+<text x="562.0" y="102" fill="#888" font-size="10" text-anchor="middle">2.91s</text>
+<line x1="628.0" y1="106" x2="628.0" y2="748" stroke="#eee"/>
+<text x="628.0" y="102" fill="#888" font-size="10" text-anchor="middle">4.37s</text>
+<line x1="694.0" y1="106" x2="694.0" y2="748" stroke="#eee"/>
+<text x="694.0" y="102" fill="#888" font-size="10" text-anchor="middle">5.82s</text>
+<line x1="760.0" y1="106" x2="760.0" y2="748" stroke="#eee"/>
+<text x="760.0" y="102" fill="#888" font-size="10" text-anchor="middle">7.28s</text>
+<line x1="826.0" y1="106" x2="826.0" y2="748" stroke="#eee"/>
+<text x="826.0" y="102" fill="#888" font-size="10" text-anchor="middle">8.74s</text>
+<line x1="892.0" y1="106" x2="892.0" y2="748" stroke="#eee"/>
+<text x="892.0" y="102" fill="#888" font-size="10" text-anchor="middle">10.19s</text>
+<line x1="958.0" y1="106" x2="958.0" y2="748" stroke="#eee"/>
+<text x="958.0" y="102" fill="#888" font-size="10" text-anchor="middle">11.65s</text>
+<line x1="1024.0" y1="106" x2="1024.0" y2="748" stroke="#eee"/>
+<text x="1024.0" y="102" fill="#888" font-size="10" text-anchor="middle">13.10s</text>
+<line x1="1090.0" y1="106" x2="1090.0" y2="748" stroke="#eee"/>
+<text x="1090.0" y="102" fill="#888" font-size="10" text-anchor="middle">14.56s</text>
+<text x="16" y="131">POST /invocations</text>
+<rect x="430.0" y="121" width="660.0" height="14" rx="2" fill="#95a5a6"/>
+<text x="1096.0" y="131" fill="#555" font-size="10">14,559 ms</text>
+<text x="28" y="151">FT.INFO</text>
+<rect x="430.1" y="141" width="1.5" height="14" rx="2" fill="#c0392b"/>
+<text x="436.8" y="151" fill="#555" font-size="10">16 ms</text>
+<text x="28" y="171">text_completion amazon.titan-embed-text-v2:0</text>
+<rect x="430.9" y="161" width="6.5" height="14" rx="2" fill="#7b61c9"/>
+<text x="443.4" y="171" fill="#555" font-size="10">144 ms</text>
+<text x="28" y="191">redis.search</text>
+<rect x="437.5" y="181" width="1.5" height="14" rx="2" fill="#c0392b"/>
+<text x="443.6" y="191" fill="#555" font-size="10">2 ms</text>
+<text x="28" y="211">invoke_agent Strands Agents</text>
+<rect x="437.6" y="201" width="644.3" height="14" rx="2" fill="#95a5a6"/>
+<text x="1087.9" y="211" fill="#555" font-size="10">14,212 ms</text>
+<text x="40" y="231">execute_event_loop_cycle</text>
+<rect x="437.6" y="221" width="209.0" height="14" rx="2" fill="#95a5a6"/>
+<text x="652.6" y="231" fill="#555" font-size="10">4,610 ms</text>
+<text x="52" y="251">chat</text>
+<rect x="437.7" y="241" width="116.1" height="14" rx="2" fill="#95a5a6"/>
+<text x="559.8" y="251" fill="#555" font-size="10">2,562 ms</text>
+<text x="64" y="271">chat us.anthropic.claude-sonnet-4-6</text>
+<rect x="437.8" y="261" width="116.0" height="14" rx="2" fill="#e8893a"/>
+<text x="559.8" y="271" fill="#555" font-size="10">2,559 ms</text>
+<text x="52" y="291">execute_tool cache_lookup</text>
+<rect x="553.9" y="281" width="8.2" height="14" rx="2" fill="#5d6d7e"/>
+<text x="568.1" y="291" fill="#555" font-size="10">181 ms</text>
+<text x="52" y="311">execute_tool generate_sql</text>
+<rect x="553.9" y="301" width="92.7" height="14" rx="2" fill="#5d6d7e"/>
+<text x="652.6" y="311" fill="#555" font-size="10">2,046 ms</text>
+<text x="64" y="331">FT.INFO</text>
+<rect x="554.0" y="321" width="1.5" height="14" rx="2" fill="#c0392b"/>
+<text x="560.7" y="331" fill="#555" font-size="10">17 ms</text>
+<text x="64" y="351">Bedrock Agent Runtime.Retrieve</text>
+<rect x="554.1" y="341" width="15.8" height="14" rx="2" fill="#2e86c1"/>
+<text x="576.0" y="351" fill="#555" font-size="10">349 ms</text>
+<text x="64" y="371">text_completion amazon.titan-embed-text-v2:0</text>
+<rect x="554.8" y="361" width="7.1" height="14" rx="2" fill="#7b61c9"/>
+<text x="567.9" y="371" fill="#555" font-size="10">156 ms</text>
+<text x="64" y="391">redis.search</text>
+<rect x="561.9" y="381" width="1.5" height="14" rx="2" fill="#c0392b"/>
+<text x="568.0" y="391" fill="#555" font-size="10">2 ms</text>
+<text x="64" y="411">chat us.anthropic.claude-sonnet-4-6</text>
+<rect x="570.1" y="401" width="76.5" height="14" rx="2" fill="#e8893a"/>
+<text x="652.6" y="411" fill="#555" font-size="10">1,687 ms</text>
+<text x="40" y="431">execute_event_loop_cycle</text>
+<rect x="646.7" y="421" width="56.7" height="14" rx="2" fill="#95a5a6"/>
+<text x="709.3" y="431" fill="#555" font-size="10">1,250 ms</text>
+<text x="52" y="451">chat</text>
+<rect x="646.7" y="441" width="54.4" height="14" rx="2" fill="#95a5a6"/>
+<text x="707.1" y="451" fill="#555" font-size="10">1,200 ms</text>
+<text x="64" y="471">chat us.anthropic.claude-sonnet-4-6</text>
+<rect x="646.8" y="461" width="54.3" height="14" rx="2" fill="#e8893a"/>
+<text x="707.1" y="471" fill="#555" font-size="10">1,197 ms</text>
+<text x="52" y="491">execute_tool execute_sql</text>
+<rect x="701.1" y="481" width="2.1" height="14" rx="2" fill="#5d6d7e"/>
+<text x="709.3" y="491" fill="#555" font-size="10">47 ms</text>
+<text x="40" y="511">execute_event_loop_cycle</text>
+<rect x="703.3" y="501" width="129.5" height="14" rx="2" fill="#95a5a6"/>
+<text x="838.8" y="511" fill="#555" font-size="10">2,856 ms</text>
+<text x="52" y="531">chat</text>
+<rect x="703.4" y="521" width="121.6" height="14" rx="2" fill="#95a5a6"/>
+<text x="831.0" y="531" fill="#555" font-size="10">2,683 ms</text>
+<text x="64" y="551">chat us.anthropic.claude-sonnet-4-6</text>
+<rect x="703.5" y="541" width="121.5" height="14" rx="2" fill="#e8893a"/>
+<text x="831.0" y="551" fill="#555" font-size="10">2,680 ms</text>
+<text x="52" y="571">execute_tool cache_write</text>
+<rect x="825.0" y="561" width="7.7" height="14" rx="2" fill="#5d6d7e"/>
+<text x="838.8" y="571" fill="#555" font-size="10">170 ms</text>
+<text x="64" y="591">FT.INFO</text>
+<rect x="825.1" y="581" width="1.5" height="14" rx="2" fill="#c0392b"/>
+<text x="831.8" y="591" fill="#555" font-size="10">16 ms</text>
+<text x="64" y="611">text_completion amazon.titan-embed-text-v2:0</text>
+<rect x="825.9" y="601" width="6.5" height="14" rx="2" fill="#7b61c9"/>
+<text x="838.5" y="611" fill="#555" font-size="10">144 ms</text>
+<text x="64" y="631">HSET EXPIRE</text>
+<rect x="832.5" y="621" width="1.5" height="14" rx="2" fill="#c0392b"/>
+<text x="838.7" y="631" fill="#555" font-size="10">4 ms</text>
+<text x="40" y="651">execute_event_loop_cycle</text>
+<rect x="832.8" y="641" width="249.1" height="14" rx="2" fill="#95a5a6"/>
+<text x="1087.9" y="651" fill="#555" font-size="10">5,495 ms</text>
+<text x="52" y="671">chat</text>
+<rect x="832.9" y="661" width="249.0" height="14" rx="2" fill="#95a5a6"/>
+<text x="1087.9" y="671" fill="#555" font-size="10">5,492 ms</text>
+<text x="64" y="691">chat us.anthropic.claude-sonnet-4-6</text>
+<rect x="833.0" y="681" width="248.8" height="14" rx="2" fill="#e8893a"/>
+<text x="1087.9" y="691" fill="#555" font-size="10">5,489 ms</text>
+<text x="28" y="711">text_completion amazon.titan-embed-text-v2:0</text>
+<rect x="1082.1" y="701" width="7.0" height="14" rx="2" fill="#7b61c9"/>
+<text x="1095.1" y="711" fill="#555" font-size="10">155 ms</text>
+<text x="28" y="731">HSET EXPIRE</text>
+<rect x="1089.2" y="721" width="1.5" height="14" rx="2" fill="#c0392b"/>
+<text x="1095.9" y="731" fill="#555" font-size="10">17 ms</text>
+<rect x="16" y="764" width="12" height="12" fill="#e8893a"/><text x="32" y="774">Claude Sonnet 4.6</text>
+<rect x="166" y="764" width="12" height="12" fill="#7b61c9"/><text x="182" y="774">Titan embeddings</text>
+<rect x="316" y="764" width="12" height="12" fill="#c0392b"/><text x="332" y="774">MemoryDB</text>
+<rect x="446" y="764" width="12" height="12" fill="#2e86c1"/><text x="462" y="774">KB Retrieve</text>
+<rect x="566" y="764" width="12" height="12" fill="#a04000"/><text x="582" y="774">Secrets Manager</text>
+<rect x="716" y="764" width="12" height="12" fill="#5d6d7e"/><text x="732" y="774">Strands tool (execute_sql includes the DB query)</text>
+<rect x="1046" y="764" width="12" height="12" fill="#95a5a6"/><text x="1062" y="774">other</text>
+</svg>
