@@ -133,6 +133,40 @@ class SemanticCache:
         except Exception as e:
             logger.warning("cache_store_error", error=str(e))
 
+    def store_answer(
+        self,
+        question: str,
+        question_embedding: list[float],
+        answer: str,
+    ) -> None:
+        """Set the final answer for a question without touching its SQL or rows.
+
+        If the agent already cached the SQL and result for this question,
+        only the answer field is added. Otherwise a new entry is created with
+        empty SQL and result fields.
+        """
+        doc_id = f"query:{hashlib.sha256(question.encode()).hexdigest()[:16]}"
+        vector = np.array(question_embedding, dtype=np.float32).tobytes()
+        try:
+            exists = self._client.exists(doc_id)
+            pipe = self._client.pipeline()
+            if exists:
+                pipe.hset(doc_id, mapping={"answer": answer, "timestamp": int(time.time())})
+            else:
+                pipe.hset(doc_id, mapping={
+                    "question": question,
+                    "sql": "",
+                    "result": json.dumps([]),
+                    "answer": answer,
+                    "embedding": vector,
+                    "timestamp": int(time.time()),
+                })
+            pipe.expire(doc_id, self._ttl)
+            pipe.execute()
+            logger.info("cache_answer_stored", doc_id=doc_id, merged=bool(exists))
+        except Exception as e:
+            logger.warning("cache_store_error", error=str(e))
+
     def ensure_index(self) -> None:
         """Create the vector search index if it doesn't exist."""
         try:

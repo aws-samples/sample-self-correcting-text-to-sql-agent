@@ -23,14 +23,15 @@ ORDER BY total_exposure DESC;
 
 **Q: Top 10 counterparties by exposure**
 ```sql
-SELECT c.legal_name, c.sector, SUM(e.notional_amount) AS total_exposure
+SELECT c.counterparty_id, c.legal_name, c.sector, SUM(e.notional_amount) AS total_exposure
 FROM public.counterparty_exposure e
 JOIN public.counterparties c ON e.counterparty_id = c.counterparty_id
 WHERE e.exposure_date = (SELECT MAX(exposure_date) FROM public.counterparty_exposure)
-GROUP BY c.legal_name, c.sector
+GROUP BY c.counterparty_id, c.legal_name, c.sector
 ORDER BY total_exposure DESC
 LIMIT 10;
 ```
+Group by `counterparty_id`, not only by name. Different counterparties can share a legal name.
 
 ## Credit Risk
 
@@ -78,6 +79,7 @@ ORDER BY net_mtm DESC;
 SELECT trade_id, asset_class, notional, currency, maturity_date
 FROM public.trades
 WHERE status = 'live'
+  AND maturity_date >= CURRENT_DATE
   AND maturity_date <= CURRENT_DATE + INTERVAL '90 days'
 ORDER BY maturity_date;
 ```

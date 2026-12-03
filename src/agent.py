@@ -100,15 +100,21 @@ def answer_question(agent: Agent, question: str) -> dict:
         logger.warning("cache_shortcircuit_error", error=str(exc))
 
     # --- Step 3: cache miss → run the agent, then persist the answer ---
+    # Each question is answered independently. Clearing the conversation
+    # history stops earlier questions from leaking into this one (for example,
+    # a filter from a previous question) and keeps input tokens flat instead of
+    # growing with every request that reuses the same agent.
+    agent.messages.clear()
     result = agent(question)
     answer_text = str(result)
     try:
         cache = _build_cache(settings)
         embedding = _embed(question, settings)
-        # Store the final NL answer so future hits can short-circuit.
-        # SQL/result are cached by the agent's cache_write tool during the run.
-        cache.store(question=question, question_embedding=embedding,
-                    sql="", result=[], answer=answer_text)
+        # Store the final NL answer so future hits can short-circuit. Only the
+        # answer field is updated, so the SQL and rows that the agent's
+        # cache_write tool saved during the run are kept.
+        cache.store_answer(question=question, question_embedding=embedding,
+                           answer=answer_text)
     except Exception as exc:
         logger.warning("cache_answer_store_error", error=str(exc))
 
