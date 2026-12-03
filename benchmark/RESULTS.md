@@ -5,14 +5,15 @@ results for the Text-to-SQL agent, along with the findings and caveats that
 matter when interpreting the numbers.
 
 > **TL;DR:** Against a real risk-analytics database, the agent answers **8/8
-> questions correctly (100%)** with a cold-run mean latency of **~17s** on
-> Claude Sonnet 4.5. Repeated (identical) questions are served from the
-> semantic-cache **short-circuit** in **~0.14s** (~120× faster). For *paraphrased*
-> questions, a naive similarity threshold fails (0.95 → ~0% hits; lower
-> thresholds serve wrong answers). The winning design is a **two-stage cache —
-> loose vector recall (~0.70) + a cheap Claude Haiku yes/no verifier — reaching
-> 77% paraphrase hit rate at 0% false positives**, ~25× faster per hit. See
-> [Findings](#4-findings) §4.4–4.6.
+> questions correctly**, checked against reference queries, on **Claude Sonnet 4.6**.
+> Cold questions take **14.2 s** on average; repeated questions are served from the
+> semantic-cache short-circuit in **170 ms** (about **85× faster**) with no model call.
+> Through **Amazon Bedrock AgentCore Runtime**, the same questions take 17.0 s cold and
+> 400 ms warm, measured from the client. For *paraphrased* questions, a single
+> similarity threshold fails (0.95 gives about 0% hits; lower thresholds serve wrong
+> answers). The two-stage cache (loose vector recall at 0.70 plus a Claude Haiku
+> yes/no check) reaches a **77% paraphrase hit rate at 0% false positives**. See
+> section 3 for the current numbers and section 4 for how they were reached.
 
 ---
 
@@ -42,17 +43,21 @@ APAC counterparties?"*, *"Who are our top 10 counterparties by exposure?"*).
 
 | Component | Value |
 |---|---|
-| Model (SQL generation) | `us.anthropic.claude-sonnet-4-5-20250929-v1:0` (Sonnet 4.5, via cross-region inference profile) |
+| Model (SQL generation) | `us.anthropic.claude-sonnet-4-6` (Claude Sonnet 4.6, cross-Region inference profile) |
+| Model (cache verification) | `us.anthropic.claude-haiku-4-5-20251001-v1:0` (Claude Haiku 4.5) |
 | Embeddings | `amazon.titan-embed-text-v2:0` (1024-dim) |
-| Knowledge Base | Amazon Bedrock KB backed by Amazon S3 Vectors |
+| Knowledge base | Amazon Bedrock Knowledge Bases backed by Amazon S3 Vectors |
 | Semantic cache | Amazon MemoryDB for Valkey (`db.t4g.small`, single shard, vector-search parameter group) |
-| Database | Amazon RDS PostgreSQL 16 (`db.t3.medium`), risk-analytics schema |
-| Runner location | EC2 inside the VPC (required — MemoryDB and RDS are not publicly reachable) |
-| Region / Account | `us-east-1` / non-production sandbox |
+| Database | Amazon RDS for PostgreSQL 16 (`db.t3.medium`), risk-analytics schema |
+| Runner | EC2 `t4g.medium` inside the VPC (MemoryDB and RDS aren't publicly reachable), and Amazon Bedrock AgentCore Runtime in VPC mode |
+| Region | `us-east-1`, non-production account |
+| Code | commit `0770989`, AgentCore image tag `v2` |
 
-> **Model note:** the repo/README references Claude Sonnet 4. Sonnet 4 was gated
-> as "legacy" in the test account and not invokable, so the benchmark used the
-> current **Sonnet 4.5** via an inference profile. Figures are for Sonnet 4.5.
+> **Model history:** earlier rounds used Claude Sonnet 4.5. Sonnet 4.5 became a
+> Legacy model on Amazon Bedrock in October 2026, and calls began failing in some
+> Regions of its cross-Region profile, so the sample now defaults to Sonnet 4.6.
+> All figures in section 3 are from Sonnet 4.6. The paraphrase results in section 4
+> don't depend on the SQL model (they use Titan Embeddings and Haiku).
 
 ### Test data (seeded)
 
@@ -65,29 +70,89 @@ APAC counterparties?"*, *"Who are our top 10 counterparties by exposure?"*).
 
 ---
 
-## 3. Results
+## 3. Results (Claude Sonnet 4.6)
 
-Command:
+The cache is flushed before each cold run. Correctness is checked by running the
+agent's SQL and a reference query on the seeded database and comparing key
+columns. For "top 10 counterparties" the reference ranks by `counterparty_id`,
+because different counterparties share names in the seed data. For "live trades
+maturing in 90 days" the reference uses the window from today to today + 90 days.
+
+### 3.1 Local benchmark (in-VPC host)
 
 ```bash
 python scripts/benchmark.py --questions tests/fixtures/sample_questions.json --runs 2
 ```
 
-### Final results (with cache short-circuit)
+| Metric | Run 1 (cold) | Run 2 (warm) |
+|---|---|---|
+| Correct (checked against the database) | **8/8** | **8/8** |
+| Latency, mean | 14.20 s | **0.17 s** |
+| Latency, median | 14.53 s | 0.16 s |
+| Latency, min | 11.07 s | 0.15 s |
+| Latency, max | 18.57 s | 0.19 s |
+| Served from cache (model bypassed) | 0/8 | **8/8** |
+| Correction retries | 0 | — |
+| **Cold-to-warm speedup (mean)** | — | **about 85×** |
+
+Warm answers are identical to the cold answers for all 8 questions.
+
+### 3.2 Through Amazon Bedrock AgentCore Runtime
+
+```bash
+python scripts/invoke_agentcore.py --runtime-arn <ARN> --questions tests/fixtures/sample_questions.json --runs 2
+```
 
 | Metric | Run 1 (cold) | Run 2 (warm) |
 |---|---|---|
-| Accuracy | **8/8 (100%)** | **8/8 (100%)** |
-| Latency — mean | 17.35 s | **0.14 s** |
-| Latency — median | 11.55 s | 0.14 s |
-| Latency — min | 8.23 s | 0.13 s |
-| Latency — max | 53.10 s | 0.16 s |
-| Served from cache (LLM bypassed) | — | **8 / 8** |
-| **Cold→warm speedup** | — | **≈120×** |
+| OK / correct | 8/8 / 8/8 | 8/8 / 8/8 |
+| Client round trip, mean | 17.01 s | 0.40 s |
+| Client round trip, median | 17.12 s | 0.37 s |
+| Client round trip, range | 11.83–25.21 s | 0.33–0.51 s |
+| Agent time, mean (reported by the agent) | 16,468 ms | 176 ms |
+| Served from cache | 0/8 | 8/8 |
 
-On the warm run, every question was answered directly from the semantic cache in
-~0.14s, without invoking Bedrock at all. This is both a latency win and a cost
-win (no LLM tokens spent on repeated questions).
+The first request to a new session took 19.72 s. The round trip includes the
+network and session handling on top of the agent's own time.
+
+### 3.3 Model usage per cold question (AgentCore traces)
+
+| | Value |
+|---|---|
+| Claude Sonnet 4.6 calls | 5 per question (40 total) |
+| Input tokens | 21,012 mean (168,098 total) |
+| Output tokens | 1,689 mean (13,512 total) |
+| First call's input tokens | 2,618–2,633 for every question |
+
+Most input is the system prompt, tool definitions, and retrieved schema context,
+sent again on each call. The "live trades maturing in 90 days" question used
+40,320 input tokens because its 72-row result enters the context from the fourth
+call on. Warm (cached) questions made no Sonnet or Haiku calls.
+
+### 3.4 Traces
+
+Screenshots from the CloudWatch generative AI observability console:
+
+![Cold trace](../docs/images/agentcore_trace_cold_console.png)
+
+Cold question ("net mark-to-market by desk"): 32 spans, about 11.8 s, with the cache
+miss, the knowledge base retrieval, and the Claude Sonnet 4.6 calls.
+
+![Warm trace](../docs/images/agentcore_trace_warm_console.png)
+
+The same question answered from the cache: 4 spans (request, index check, embedding,
+vector search) in 230 ms. The embedding call takes most of that time; the vector
+search takes about 2 ms. Diagrams drawn from the raw span records are also in
+`docs/images/agentcore_trace_v2_*.svg`.
+
+### 3.5 Earlier rounds
+
+The first Sonnet 4.6 round reused one agent conversation across all questions.
+Input tokens grew from 12k on the first question to 110k on the last, and one
+question ("net mark-to-market by desk") picked up an "active" filter from the
+previous question and returned a wrong answer (7/8 correct). The fix was to clear
+the agent's conversation before each question (`src/agent.py`). The Sonnet 4.5
+rounds (17.35 s mean cold, 0.14 s warm) are kept in git history.
 
 ---
 
@@ -111,7 +176,7 @@ the dominant latency.
 **Experiment B — short-circuit added (final result above).** The fix was to
 check the cache *before* invoking the model and, on a high-confidence hit with a
 stored answer, return it directly (`answer_question()` in `src/agent.py`). The
-model is never called on a hit. Warm-run latency dropped from ~17s to ~0.14s
+model is never called on a hit. In that Sonnet 4.5 round, warm-run latency dropped from ~17s to ~0.14s
 (~120×), with 8/8 questions short-circuited.
 
 **Takeaway for the blog:** the cache-win comes from the *agent design*
@@ -274,7 +339,7 @@ hardest distractors.
 - **Mean verification latency ≈ 0.62s** per Haiku call (a small, cheap model).
 
 **Speedup accounting:** a confirmed two-stage hit answers in the Stage-1 embed +
-one Haiku call (~0.7s total) versus a full cold-path answer (~17s of Sonnet 4.5
+one Haiku call (~0.7s total) versus a full cold-path answer (~17s of Sonnet 4.5 in that round; 14.2 s on Sonnet 4.6, section 3
 + KB retrieval + SQL) — roughly a **~25× speedup on a served hit**, at
 Haiku-scale cost, with **zero** spend on wrong answers.
 
@@ -359,21 +424,19 @@ time out.
 
 ---
 
-## 7. Caveats & honesty notes
+## 7. Caveats
 
-- **Small sample.** 8 questions, 2 runs. Accuracy of 100% and the latency figures
-  are indicative, not statistically robust. A larger, adversarial question set
-  would give a more meaningful accuracy number.
-- **Model substitution.** Numbers are for Sonnet 4.5, not the Sonnet 4 named in
-  the README.
-- **The warm-run 0.14s reflects a short-circuit on identical repeated
-  questions.** Real-world traffic has paraphrases and novel questions. The
-  threshold sweep in §4.4 measures this directly: at the repo's 0.95 default,
-  paraphrase hit rate is 0% (only exact/near-exact repeats hit), and no threshold
-  cleanly separates paraphrases from opposite-intent distractors. So the §3
-  speedup is the *best case* (exact repeats), not a production paraphrase hit
-  rate.
-- **Cost per query** was not directly measured, though a short-circuited hit
-  spends zero LLM tokens by construction.
-- Success is measured by execution completion, not by validating that returned
-  rows are semantically correct answers to each question.
+- **Small sample.** 8 questions, 2 runs. The accuracy and latency figures are
+  indicative, not statistically robust. A larger, adversarial question set would
+  give a more meaningful accuracy number.
+- **Model version.** Section 3 uses Claude Sonnet 4.6. Other models will perform
+  and cost differently; rerun the benchmark with the model you plan to use.
+- **The warm-run figures are for identical repeated questions.** Real traffic has
+  paraphrases and new questions. Section 4 measures paraphrase behavior directly;
+  section 3's speedup is the best case, not a production hit rate.
+- **Cached results for large result sets are samples.** The cache stores the full
+  SQL and the full final answer, but `result` holds what the model passed to
+  `cache_write`, which for large results is a sample of rows. Answers served from
+  the cache are complete because they come from the stored answer.
+- **Cost** isn't reported in dollars. Section 3.3 gives token counts so you can
+  apply current Amazon Bedrock pricing.

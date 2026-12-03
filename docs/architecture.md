@@ -8,15 +8,15 @@ The Text-to-SQL agent is a serverless, self-correcting system that converts natu
 
 ```
 ┌──────────────┐     ┌──────────────────────────────────┐     ┌────────────┐
-│   User       │────▶│   AgentCore Runtime               │────▶│  Database  │
+│   User       │────▶│   AgentCore Runtime (VPC mode)    │────▶│  Database  │
 │   (NL Query) │     │   (Strands Agent)                 │     │  (SF/RS/RDS)│
 └──────────────┘     └──────────────────────────────────┘     └────────────┘
                               │          │          │
                      ┌────────┘          │          └────────┐
                      ▼                   ▼                   ▼
               ┌─────────────┐  ┌─────────────────┐  ┌────────────────┐
-              │ MemoryDB │  │ Bedrock KB      │  │ Bedrock LLM    │
-              │ (Sem Cache) │  │ + S3 Vectors    │  │ (Claude Sonnet)│
+              │ MemoryDB    │  │ Bedrock KB      │  │ Bedrock LLM    │
+              │ (Sem Cache) │  │ + S3 Vectors    │  │ (Sonnet 4.6)   │
               └─────────────┘  └─────────────────┘  └────────────────┘
 ```
 
@@ -34,8 +34,8 @@ questions that share vocabulary but ask for the opposite thing.
 - The nearest cached question is retrieved when cosine similarity ≥ `0.70` (a deliberately loose net); otherwise it is a cache miss → step 2
 
 **Stage 2 — precision (LLM verification):**
-- If the candidate's similarity ≥ `0.97` (near-exact repeat), it is served immediately with **no** LLM call (fast path, ~0.14s)
-- Otherwise a cheap, fast model (Claude Haiku) is asked one yes/no question: would the same SQL answer satisfy both the incoming and the cached question? It is instructed to watch for meaning-flipping words (active/inactive, top/bottom, next/last, collateralized/uncollateralized, counts vs sums, differing groupings)
+- If the candidate's similarity ≥ `0.97` (near-exact repeat), it is served immediately with **no** LLM call (fast path, about 170 ms in our benchmark)
+- Otherwise a low-cost, fast model (Claude Haiku 4.5) is asked one yes/no question: would the same SQL answer satisfy both the incoming and the cached question? It is instructed to watch for meaning-flipping words (active/inactive, top/bottom, next/last, collateralized/uncollateralized, counts vs sums, differing groupings)
 - Only a **YES** serves the cached answer; a **NO** is treated as a miss → step 2. Verification fails closed (any error → miss), so the agent never serves a wrong cached answer on a cache fault
 
 On a labeled eval set this design measured ~77% hit rate at 0% false positives,
@@ -49,7 +49,7 @@ versus 0% safe hits for any single embedding threshold. See
 - Retrieved context is passed to the LLM
 
 ### 3. SQL Generation
-- Claude Sonnet 4 generates SQL using:
+- Claude Sonnet 4.6 generates SQL using:
   - The original question
   - Retrieved metadata context
   - Engine-specific guidelines (Snowflake/Redshift/PostgreSQL/MySQL)
@@ -82,8 +82,8 @@ versus 0% safe hits for any single embedding threshold. See
 | Layer | Mechanism | Savings |
 |-------|-----------|---------|
 | Prompt caching | Bedrock caches system prompt + tool definitions | ~90% input token cost |
-| Semantic cache | Two-stage cache serves repeated + verified-paraphrase questions | Hits bypass the full SQL-generation pipeline; a near-exact hit costs no LLM call, a verified paraphrase costs one cheap Haiku call instead of Sonnet + correction loop |
-| S3 Vectors | Cheaper than OpenSearch for infrequent metadata queries | ~90% vector store cost |
+| Semantic cache | Two-stage cache serves repeated + verified-paraphrase questions | Hits bypass the full SQL-generation pipeline; a near-exact hit costs no LLM call, a verified paraphrase costs one low-cost Haiku call instead of Sonnet + correction loop |
+| S3 Vectors | Billed by storage and queries, with no always-on compute | Low cost for a small, rarely queried metadata corpus |
 | Correction loop | Avoids user re-asking on failures | Reduces total interactions |
 
 > The semantic-cache saving depends on how many incoming questions repeat or
@@ -95,8 +95,8 @@ versus 0% safe hits for any single embedding threshold. See
 
 ## Security
 
-- Agent runs with read-only database access (AgentCore Identity)
+- Agent runs with read-only database access; credentials come from Secrets Manager at runtime
 - Snowflake/Redshift credentials stored in Secrets Manager
 - All traffic within VPC (PrivateLink for Snowflake)
-- Full audit trail via AgentCore Observability
+- A trace for every question in AgentCore Observability (see docs/agentcore.md)
 - Input/output guardrails available via Bedrock Guardrails

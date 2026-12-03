@@ -12,7 +12,7 @@ User (Natural Language Question)
           stage 1 embedding recall (cosine ≥ 0.70) → stage 2 LLM verify (Haiku)
           → verified hit? → return cached answer (LLM SQL pipeline bypassed)
     → [2] Cache Miss → RAG Retrieval (Bedrock KB + S3 Vectors) → Table Metadata
-    → [3] SQL Generation (Bedrock Claude Sonnet 4)
+    → [3] SQL Generation (Bedrock Claude Sonnet 4.6)
     → [4] Execute against DB → Error? → Correction Loop (max 3 retries)
     → [5] Cache Write-Through → Return result to user
 ```
@@ -33,7 +33,7 @@ So the cache uses two stages:
    normalization) and retrieve the nearest cached question at a deliberately
    loose cosine threshold (`0.70`). This casts a wide net that includes real
    paraphrases and some distractors.
-2. **Stage 2 — precision (LLM verification).** A cheap, fast model
+2. **Stage 2 — precision (LLM verification).** A low-cost, fast model
    (Claude Haiku) answers one yes/no question: would the same SQL answer satisfy
    both questions? Only a **YES** serves the cached answer. A near-exact match
    (cosine ≥ `0.97`) skips this call and is served directly (fast path).
@@ -46,17 +46,16 @@ On the eval set this took the cache from an unusable **0%** safe hit rate
 
 | Service | Role |
 |---------|------|
-| **Amazon Bedrock AgentCore Runtime** | Serverless agent hosting |
+| **Amazon Bedrock AgentCore Runtime** | Managed agent hosting in VPC mode (see [docs/agentcore.md](docs/agentcore.md)) |
 | **Strands Agents SDK** | Agent orchestration & tool-use |
-| **Amazon Bedrock** (Claude Sonnet 4) | NL understanding + SQL generation |
-| **Amazon Bedrock** (Claude Haiku) | Stage-2 cache-match verification (cheap yes/no gate) |
+| **Amazon Bedrock** (Claude Sonnet 4.6) | NL understanding + SQL generation |
+| **Amazon Bedrock** (Claude Haiku 4.5) | Stage-2 cache-match verification (low-cost yes/no check) |
 | **Amazon Bedrock Knowledge Bases** | RAG over table metadata |
 | **Amazon S3 Vectors** | Cost-optimized vector store for KB |
 | **Amazon MemoryDB (Valkey)** | Semantic cache (vector similarity search) |
-| **Amazon Bedrock Prompt Caching** | Caches stable system prompt (~90% token savings) |
-| **AgentCore Memory** | Multi-turn conversation context |
-| **AgentCore Observability** | End-to-end tracing & audit trail |
-| **AgentCore Identity** | Secure agent-to-database authentication |
+| **Amazon ECR** | Container image for AgentCore Runtime |
+| **AgentCore Observability** | A trace for every question, in the CloudWatch generative AI observability console |
+| **AWS Secrets Manager** | Database credentials, read by the agent at runtime |
 
 ## Project Structure
 
@@ -71,6 +70,7 @@ self-correcting-text-to-sql-agent-with-strands/
 │
 ├── src/                            # Agent source code
 │   ├── agent.py                   # Strands agent definition & orchestration
+│   ├── runtime_app.py             # AgentCore Runtime entry point (wraps answer_question)
 │   ├── config.py                  # Runtime config (env vars + Secrets Manager)
 │   ├── connectors/
 │   │   ├── base.py                # Abstract connector + factory
@@ -96,15 +96,19 @@ self-correcting-text-to-sql-agent-with-strands/
 ├── scripts/
 │   ├── sync_metadata.sh           # Upload metadata to S3 + trigger KB sync
 │   ├── warm_cache.py              # Pre-populate cache with common queries
-│   └── benchmark.py               # Measure accuracy, latency, cost
+│   ├── benchmark.py               # Measure accuracy, latency, cost
+│   ├── deploy_agentcore.py        # Create/update/delete the AgentCore Runtime
+│   └── invoke_agentcore.py        # Send questions to the deployed runtime
 │
 ├── docs/
 │   ├── architecture.md
 │   ├── adding_tables.md
 │   ├── supported_databases.md
-│   └── observability.md
+│   ├── observability.md
+│   └── agentcore.md               # Deploy and test on AgentCore Runtime
 │
-├── Dockerfile
+├── Dockerfile                     # Local container
+├── Dockerfile.agentcore           # linux/arm64 image for AgentCore Runtime
 ├── Makefile
 ├── requirements.txt
 ├── pyproject.toml
@@ -117,8 +121,8 @@ self-correcting-text-to-sql-agent-with-strands/
 
 - AWS CLI v2 configured with credentials (`aws sts get-caller-identity` should succeed)
 - Python 3.11+ with `boto3` installed (`pip install -r requirements.txt`) — the deploy helper `scripts/deploy.py` uses the AWS SDK directly and runs on macOS, Linux, and Windows
-- Docker (for AgentCore Runtime deployment)
-- **Amazon Bedrock model access enabled** in your region for `anthropic.claude-sonnet-4-20250514-v1:0` and `amazon.titan-embed-text-v2:0` (Bedrock console → *Model access*). Knowledge Base creation fails without this.
+- Docker with `buildx` (to build the linux/arm64 image for AgentCore Runtime)
+- **Amazon Bedrock model access enabled** in your region for Claude Sonnet 4.6 (`us.anthropic.claude-sonnet-4-6`), Claude Haiku 4.5 (`us.anthropic.claude-haiku-4-5-20251001-v1:0`), and `amazon.titan-embed-text-v2:0` (Bedrock console → *Model access*). Knowledge Base creation fails without this.
 - A **region that supports Amazon S3 Vectors** (e.g. `us-east-1`)
 - An existing **VPC with at least 2 subnets in different AZs** (required by Amazon MemoryDB)
 - A target database (Snowflake, Redshift, or RDS)
@@ -203,9 +207,16 @@ python -m src.agent
 
 ### 7. Deploy to AgentCore Runtime
 
+The stack's subnets must be private subnets with a NAT gateway or VPC endpoints, in Availability Zones that AgentCore Runtime supports. See [docs/agentcore.md](docs/agentcore.md) for the full steps and troubleshooting.
+
 ```bash
-docker build -t text-to-sql-agent .
-# Push to ECR and deploy via AgentCore Runtime
+REPO_URI=$(aws cloudformation describe-stacks --stack-name text-to-sql-agent-dev \
+  --query "Stacks[0].Outputs[?OutputKey=='AgentImageRepositoryUri'].OutputValue" --output text)
+aws ecr get-login-password | docker login --username AWS --password-stdin ${REPO_URI%%/*}
+docker buildx build --platform linux/arm64 -f Dockerfile.agentcore -t $REPO_URI:latest --push .
+
+python scripts/deploy_agentcore.py --stack-name text-to-sql-agent-dev --region us-east-1
+python scripts/invoke_agentcore.py --runtime-arn <RUNTIME_ARN> --prompt "What is our total exposure to APAC counterparties?"
 ```
 
 ### Teardown
@@ -214,7 +225,7 @@ docker build -t text-to-sql-agent .
 aws cloudformation delete-stack --stack-name text-to-sql-agent-dev --profile myprofile --region us-east-1
 ```
 
-> The S3 buckets and KMS key use `DeletionPolicy: Retain`, so they survive stack deletion. Delete them manually for a full cleanup, otherwise a re-deploy with the same names will hit conflicts. See [docs/deployment.md](docs/deployment.md#teardown--cleanup) for details.
+> The two S3 buckets and the S3 Vectors bucket use `DeletionPolicy: Retain`, so they survive stack deletion. Delete them manually for a full cleanup, otherwise a re-deploy with the same names will hit conflicts. The KMS key is deleted with the stack (scheduled for deletion after a waiting period). See [docs/deployment.md](docs/deployment.md#teardown--cleanup) for details.
 
 ## Supported Databases
 
@@ -239,16 +250,16 @@ Switch engines by changing the `DatabaseEngine` CloudFormation parameter — no 
 | `CACHE_VERIFICATION_ENABLED` | Enable the stage-2 LLM verification gate | `true` |
 | `CACHE_VERIFY_MODEL_ID` | Model for stage-2 verification | `us.anthropic.claude-haiku-4-5-20251001-v1:0` |
 | `MAX_CORRECTION_RETRIES` | Max SQL correction attempts | `3` |
-| `BEDROCK_MODEL_ID` | LLM for SQL generation | `anthropic.claude-sonnet-4-20250514-v1:0` |
+| `BEDROCK_MODEL_ID` | LLM for SQL generation | `us.anthropic.claude-sonnet-4-6` |
 | `EMBEDDING_MODEL_ID` | Embedding model | `amazon.titan-embed-text-v2:0` |
 
 ## Key Design Decisions
 
-- **Two-stage cache-first**: Check the semantic cache before hitting the KB or the SQL-generation LLM. Stage 1 retrieves a candidate by embedding similarity (loose, `0.70`); stage 2 confirms it with a cheap Haiku yes/no call before serving. A near-exact repeat (`≥0.97`) is served with no LLM call at all. Measured at ~77% hit rate / 0% false positives on a labeled paraphrase eval set — a single embedding threshold could not do this safely.
+- **Two-stage cache-first**: Check the semantic cache before hitting the KB or the SQL-generation LLM. Stage 1 retrieves a candidate by embedding similarity (loose, `0.70`); stage 2 confirms it with a low-cost Haiku yes/no call before serving. A near-exact repeat (`≥0.97`) is served with no LLM call at all. Measured at ~77% hit rate / 0% false positives on a labeled paraphrase eval set — a single embedding threshold could not do this safely.
 - **S3 Vectors for metadata**: Up to 90% cheaper than OpenSearch for this infrequent-query, static-corpus RAG workload
 - **Self-correcting loop**: Raises SQL accuracy from ~65% (single-shot) to ~92% (with up to 3 retries)
 - **Engine-agnostic connectors**: Factory pattern — swap databases via config, not code
-- **Fully serverless**: AgentCore Runtime + Amazon MemoryDB + S3 Vectors = zero infrastructure management
+- **Managed hosting**: the agent runs on AgentCore Runtime in your VPC; MemoryDB is the one always-on component
 
 ## CI/CD Pipeline
 
@@ -278,23 +289,26 @@ reproducible numbers on a modest sample — not extrapolated production rates. S
 | Cohere Embed v3 (best point) | 19% | 8% |
 | **Two-stage (Titan recall @0.70 + Haiku verify)** | **77%** | **0%** |
 
-**End-to-end (8-question set, Claude Sonnet 4.5):**
+**End-to-end (8-question set, Claude Sonnet 4.6):**
 
 | Metric | Value |
 |--------|-------|
-| SQL accuracy | 8/8 correct (cold run) |
-| Cold latency (cache miss, full pipeline) | ~17.4s avg |
-| Warm latency (near-exact fast-path hit) | ~0.14s (~120× faster) |
+| SQL accuracy | 8/8 correct, checked against the database (cold run) |
+| Cold latency (cache miss, full pipeline) | 14.2 s mean (11.1–18.6 s) |
+| Warm latency (near-exact fast-path hit) | 170 ms mean (about 85× faster) |
+| Through AgentCore Runtime (client round trip) | 17.0 s cold, 400 ms warm |
+| Sonnet usage per cold question | 5 calls, about 21k input and 1.7k output tokens |
 | Verified paraphrase hit (stage-2 Haiku) | adds ~0.6s vs a fast-path hit; still far below the cold path |
 
 > Caveats: the eval set is small (50 probes) and measures the embedding +
 > verification behavior on labeled pairs, not a production hit rate on live
-> traffic. The 120× warm figure is a best case (near-exact repeats). Numbers
+> traffic. The 85× warm figure is a best case (near-exact repeats). Numbers
 > will vary with your data, question mix, and model versions.
 
 ## Documentation
 
 - [Deployment](docs/deployment.md) — step-by-step deploy to your own AWS account, plus troubleshooting
+- [AgentCore Runtime](docs/agentcore.md) — build, deploy, and test the agent on AgentCore Runtime with Observability
 - [Architecture](docs/architecture.md) — detailed data flow and design rationale
 - [Adding Tables](docs/adding_tables.md) — onboard new tables to the Knowledge Base
 - [Supported Databases](docs/supported_databases.md) — engine-specific notes and limitations

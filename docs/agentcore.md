@@ -108,7 +108,9 @@ Run 1 should answer every question with `source` `agent`. Run 2 should answer th
 
 ## Step 8: Check traces
 
-Open the CloudWatch console, choose **GenAI Observability**, and select the agent. Open a trace for a cold question and a trace for a warm question. The warm trace should be short, with no Claude Sonnet call.
+Open the CloudWatch console, choose **GenAI Observability**, and select the agent. Open a trace for a cold question and a trace for a warm question. The warm trace should be short, with no Claude Sonnet call. Examples from our test are in [docs/images/agentcore_trace_cold_console.png](images/agentcore_trace_cold_console.png) and [docs/images/agentcore_trace_warm_console.png](images/agentcore_trace_warm_console.png).
+
+Newer runtimes send spans to the runtime's own log group (`/aws/bedrock-agentcore/runtimes/<runtime-id>-DEFAULT`, `spans` stream) rather than the shared `aws/spans` log group. The console reads both.
 
 ## Cleanup
 
@@ -127,3 +129,5 @@ Then delete the stack. AgentCore can take up to 8 hours to remove the network in
 | `AccessDeniedException` on a Bedrock model | The model or inference profile isn't enabled in your account, or `BEDROCK_MODEL_ID` doesn't match the runtime role's permissions |
 | Every warm question returns `source: agent` | The runtime can't reach MemoryDB, so cache errors are skipped. Check the runtime logs in `/aws/bedrock-agentcore/runtimes/` |
 | No traces in GenAI Observability | Transaction Search isn't turned on, or the image wasn't started with `opentelemetry-instrument` |
+| `ResourceNotFoundException: This Model is marked by provider as Legacy` | The SQL model is a Legacy model on Amazon Bedrock. Set `BEDROCK_MODEL_ID` to a current model (the default is `us.anthropic.claude-sonnet-4-6`) and redeploy the runtime |
+| Answers for later questions pick up filters from earlier ones | You're running an older copy of `src/agent.py`. Current code clears the conversation before each question |

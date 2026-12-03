@@ -5,11 +5,12 @@ This guide walks through deploying the Text-to-SQL Agent stack to **your own AWS
 The stack (`infra/template.yaml`) provisions:
 
 - 2x S3 buckets (metadata source + access logs) — `DeletionPolicy: Retain`
-- S3 Vectors bucket + index (vector store for the Knowledge Base)
+- S3 Vectors bucket (`DeletionPolicy: Retain`) + index (vector store for the Knowledge Base)
 - Bedrock Knowledge Base + S3 data source
 - Amazon MemoryDB (Valkey) semantic cache
 - KMS CMK + Secrets Manager secret for DB credentials
-- IAM roles (Knowledge Base service role + agent execution role)
+- IAM roles (Knowledge Base service role, agent execution role, AgentCore Runtime role)
+- ECR repository and security group for AgentCore Runtime
 - CloudWatch log group
 
 > **Cost note:** Amazon MemoryDB and the Bedrock Knowledge Base bill continuously while the stack exists. Tear it down when you are done (see [Teardown & Cleanup](#teardown--cleanup)).
@@ -24,18 +25,19 @@ Install / confirm on your machine:
 |---|---|
 | AWS CLI v2 | `aws --version` |
 | Python 3.11+ with boto3 (runs the cross-platform deploy helper) | `python --version` and `python -c "import boto3"` |
-| Docker (only for AgentCore Runtime) | `docker --version` |
+| Docker with `buildx` (only for AgentCore Runtime; builds a linux/arm64 image) | `docker buildx version` |
 
 The deploy helper `scripts/deploy.py` is pure Python and deploys via the AWS SDK (boto3) — no `jq`, no `make`, and no AWS CLI needed for the deploy step itself (it calls the CloudFormation API directly through a change set). Install `boto3` first with `pip install -r requirements.txt`. It works identically on macOS, Linux, and Windows. (The AWS CLI is still handy for the verification and secret-setup commands below.)
 
 In your AWS account:
 
-- **Permissions** to create IAM roles, KMS keys, S3 buckets, Secrets Manager secrets, MemoryDB, and Bedrock resources.
+- **Permissions** to create IAM roles, KMS keys, S3 buckets, Secrets Manager secrets, MemoryDB, ECR repositories, security groups, and Bedrock and AgentCore resources.
 - **Bedrock model access** enabled in your region for:
-  - `anthropic.claude-sonnet-4-20250514-v1:0`
-  - `amazon.titan-embed-text-v2:0`
+  - Claude Sonnet 4.6 (`us.anthropic.claude-sonnet-4-6`), for SQL generation
+  - Claude Haiku 4.5 (`us.anthropic.claude-haiku-4-5-20251001-v1:0`), for cache verification
+  - `amazon.titan-embed-text-v2:0`, for embeddings
 
-  Enable both in the Bedrock console under **Model access**. Knowledge Base creation fails without embedding-model access.
+  Enable them in the Bedrock console under **Model access**. The Claude IDs are cross-Region inference profiles, so the models must be available in us-east-1, us-east-2, and us-west-2. Knowledge Base creation fails without embedding-model access.
 - A **region that supports Amazon S3 Vectors** (`us-east-1` is a safe default).
 
 ---
@@ -195,22 +197,31 @@ python -m src.agent
 
 The agent reads DB credentials from Secrets Manager at runtime using `DB_SECRET_ARN`.
 
+To host the agent on Amazon Bedrock AgentCore Runtime instead, follow [docs/agentcore.md](agentcore.md).
+
 ---
 
 ## Teardown & Cleanup
+
+If you deployed the agent to AgentCore Runtime, delete the runtime first:
+
+```bash
+python scripts/deploy_agentcore.py --stack-name text-to-sql-agent-dev --region us-east-1 --delete
+```
+
+AgentCore can take up to 8 hours to remove the network interfaces it created. If the stack deletion fails on the runtime security group, wait and retry.
 
 ```bash
 aws cloudformation delete-stack --stack-name text-to-sql-agent-dev \
   --profile myprofile --region us-east-1
 ```
 
-**Retained resources.** The two S3 buckets and the KMS key use `DeletionPolicy: Retain`, so they survive stack deletion. If you plan to re-deploy with the same stack/project name, you must remove them first or the re-deploy will fail with name-collision errors. Retained resources to clean up manually:
+**Retained resources.** The two S3 buckets and the S3 Vectors bucket use `DeletionPolicy: Retain`, so they survive stack deletion. CloudFormation deletes the S3 Vectors index, and it schedules the KMS key for deletion after a 30-day waiting period (run `aws kms cancel-key-deletion` within that window if you need the key). If you plan to re-deploy with the same stack/project name, you must remove them first or the re-deploy will fail with name-collision errors. Retained resources to clean up manually:
 
 - S3 buckets: `text-to-sql-agent-metadata-source-<acct>-<region>`, `text-to-sql-agent-access-logs-<acct>-<region>`
-- S3 Vectors bucket + index: `text-to-sql-agent-vectors-<acct>`
-- KMS alias/key: `alias/text-to-sql-agent-secrets-key`
+- S3 Vectors bucket: `text-to-sql-agent-vectors-<acct>`
 
-Empty and delete the S3 buckets, delete the S3 Vectors index then bucket, and schedule the KMS key for deletion (`aws kms schedule-key-deletion`).
+Empty the S3 buckets, including old object versions and delete markers (the buckets are versioned), then delete them. Delete the S3 Vectors bucket after its index is gone.
 
 ---
 
