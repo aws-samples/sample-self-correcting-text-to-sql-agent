@@ -1,0 +1,30 @@
+# scripts/invoke_agentcore.py --runtime-arn <runtime ARN> --questions tests/fixtures/sample_questions.json --runs 2   (round 2)
+# Target: AgentCore Runtime (VPC mode, us-east-1), runtime version 3, image :v2 (commit 0770989), BEDROCK_MODEL_ID=us.anthropic.claude-sonnet-4-6.
+# Client: laptop -> InvokeAgentRuntime (one runtimeSessionId for all 16 calls). started_utc=2026-12-03T00:35:04Z ended_utc=2026-12-03T00:37:34Z
+# Semantic cache flushed (FLUSHALL, index recreated empty) right before Run 1, so Run 1 is fully cold.
+# Columns: round trip (client-measured) | source | agent=latency_ms measured inside the container.
+# First call of the session (includes microVM start + agent init): 19.72s round trip, 17059 ms in-agent.
+
+=== Run 1 (cold) ===
+  OK   19.72s [agent] agent=17059ms | What is our total exposure to APAC counterparties?
+  OK   11.83s [agent] agent=11669ms | Show total exposure by region
+  OK   25.21s [agent] agent=24842ms | Who are our top 10 counterparties by exposure?
+  OK   13.60s [agent] agent=13414ms | How much uncollateralized exposure do we have to sub-in
+  OK   19.46s [agent] agent=19280ms | Break down exposure by risk rating
+  OK   16.62s [agent] agent=16319ms | Which active counterparties are rated below investment 
+  OK   11.99s [agent] agent=11779ms | What is the net mark-to-market by desk?
+  OK   17.63s [agent] agent=17378ms | Which live trades mature in the next 90 days?
+
+=== Run 2 (warm) ===
+  OK    0.42s [cache] agent=168ms | What is our total exposure to APAC counterparties?
+  OK    0.35s [cache] agent=168ms | Show total exposure by region
+  OK    0.33s [cache] agent=175ms | Who are our top 10 counterparties by exposure?
+  OK    0.36s [cache] agent=163ms | How much uncollateralized exposure do we have to sub-in
+  OK    0.37s [cache] agent=187ms | Break down exposure by risk rating
+  OK    0.51s [cache] agent=166ms | Which active counterparties are rated below investment 
+  OK    0.51s [cache] agent=228ms | What is the net mark-to-market by desk?
+  OK    0.37s [cache] agent=153ms | Which live trades mature in the next 90 days?
+
+=== Summary ===
+Run 1: 8/8 OK | from cache 0/8 | round trip mean 17.01s median 17.13s | agent mean 16468 ms
+Run 2: 8/8 OK | from cache 8/8 | round trip mean 0.40s median 0.37s | agent mean 176 ms

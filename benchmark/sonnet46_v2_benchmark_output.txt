@@ -1,0 +1,532 @@
+# scripts/benchmark.py --questions tests/fixtures/sample_questions.json --runs 2   (round 2: code at commit 0770989)
+# Fixes in this round: history cleared per question, cached SQL/result kept (store_answer), Postgres
+# "column ... does not exist" classified as schema, prompt rule against unrequested filters, corrected examples (KB re-synced).
+# Model: BEDROCK_MODEL_ID=us.anthropic.claude-sonnet-4-6 (verify model: us.anthropic.claude-haiku-4-5-20251001-v1:0)
+# Host: in-VPC EC2 t4g.medium (AL2023 arm64, Python 3.11), us-east-1. Target DB: RDS PostgreSQL 16 (seeded benchmark data).
+# Semantic cache (MemoryDB) flushed with FLUSHALL immediately before the run; index recreated empty (num_docs 0).
+# bench_start_utc=2026-12-03T00:39:31Z  bench_end_utc=2026-12-03T00:41:35Z
+# Full, unedited console output (stdout + stderr). Only change: the MemoryDB cluster ID is redacted to <cluster-id>.
+# "Accuracy" below is benchmark.py's success count; DB-checked correctness is in sonnet46_v2_results.json.
+
+Benchmarking 8 questions × 2 runs
+
+============================================================
+RUN 1 (cold)
+============================================================
+2026-12-03 00:39:32 [info     ] cache_initialized              endpoint=clustercfg.text-to-sql-agent-semantic-cache.<cluster-id>.memorydb.us-east-1.amazonaws.com threshold=0.7
+2026-12-03 00:39:32 [info     ] cache_index_exists
+2026-12-03 00:39:32 [info     ] cache_miss
+I'll start by checking the semantic cache for a similar question and looking up the relevant schema metadata simultaneously.
+Tool #1: cache_lookup
+
+Tool #2: generate_sql
+2026-12-03 00:39:34 [info     ] generate_sql_start             question='What is our total exposure to APAC counterparties?'
+2026-12-03 00:39:34 [info     ] cache_lookup_start             question='What is our total exposure to APAC counterparties?'
+2026-12-03 00:39:34 [info     ] cache_initialized              endpoint=clustercfg.text-to-sql-agent-semantic-cache.<cluster-id>.memorydb.us-east-1.amazonaws.com threshold=0.7
+2026-12-03 00:39:34 [info     ] cache_index_exists
+2026-12-03 00:39:34 [info     ] cache_miss
+2026-12-03 00:39:34 [info     ] cache_lookup_miss              question='What is our total exposure to APAC counterparties?'
+2026-12-03 00:39:34 [info     ] schema_context_retrieved       chars=14119 passages=7
+2026-12-03 00:39:36 [info     ] generate_sql_success           question='What is our total exposure to APAC counterparties?' sql_length=194
+Cache miss — now let me execute the generated SQL.
+Tool #3: execute_sql
+2026-12-03 00:39:37 [info     ] execute_sql_start              sql_preview="SELECT SUM(e.notional_amount) AS total_exposure\nFROM public.counterparty_exposure e\nWHERE e.region = 'APAC'\n  AND e.exposure_date = (SELECT MAX(exposure_date) FROM public.counterparty_exposure);"
+2026-12-03 00:39:37 [info     ] rds_postgresql_connected       database=analytics_db
+2026-12-03 00:39:37 [info     ] query_executed                 rows=1
+2026-12-03 00:39:37 [info     ] execute_sql_success            row_count=1
+Great, the query succeeded! Let me cache this result now.
+Tool #4: cache_write
+2026-12-03 00:39:39 [info     ] cache_write_start              query_type=aggregation question='What is our total exposure to APAC counterparties?'
+2026-12-03 00:39:39 [info     ] cache_initialized              endpoint=clustercfg.text-to-sql-agent-semantic-cache.<cluster-id>.memorydb.us-east-1.amazonaws.com threshold=0.7
+2026-12-03 00:39:39 [info     ] cache_index_exists
+2026-12-03 00:39:39 [info     ] cache_stored                   doc_id=query:7584689b89d0f2d2
+2026-12-03 00:39:39 [info     ] cache_write_success            question='What is our total exposure to APAC counterparties?'
+## Total Exposure to APAC Counterparties
+
+**~$94.47 Billion** *(specifically $94,465,309,951.95)*
+
+This figure represents the sum of `notional_amount` across all APAC-region counterparties as of the **most recent exposure snapshot date** in our system, ensuring no double-counting of historical records.
+
+---
+
+**Notes:**
+- The query filters by `region = 'APAC'` — if your APAC definition includes sub-regions or specific country codes rather than a single region label, we can refine the filter accordingly.
+- No additional filters (e.g., active status, instrument type) were applied beyond what was asked. Let me know if you'd like to slice this further — for example, by **counterparty, instrument type, currency, or portfolio**.2026-12-03 00:39:43 [info     ] cache_initialized              endpoint=clustercfg.text-to-sql-agent-semantic-cache.<cluster-id>.memorydb.us-east-1.amazonaws.com threshold=0.7
+2026-12-03 00:39:43 [info     ] cache_answer_stored            doc_id=query:7584689b89d0f2d2 merged=True
+  ✅ 11.45s [🧠agent] | What is our total exposure to APAC counterparties?
+2026-12-03 00:39:44 [info     ] cache_initialized              endpoint=clustercfg.text-to-sql-agent-semantic-cache.<cluster-id>.memorydb.us-east-1.amazonaws.com threshold=0.7
+2026-12-03 00:39:44 [info     ] cache_index_exists
+2026-12-03 00:39:44 [info     ] cache_miss
+I'll start by checking the semantic cache for a similar question and generating the SQL simultaneously!
+Tool #5: cache_lookup
+
+Tool #6: generate_sql
+2026-12-03 00:39:45 [info     ] cache_lookup_start             question='Show total exposure by region'
+2026-12-03 00:39:45 [info     ] generate_sql_start             question='Show total exposure by region'
+2026-12-03 00:39:45 [info     ] cache_initialized              endpoint=clustercfg.text-to-sql-agent-semantic-cache.<cluster-id>.memorydb.us-east-1.amazonaws.com threshold=0.7
+2026-12-03 00:39:45 [info     ] cache_index_exists
+2026-12-03 00:39:46 [info     ] cache_miss
+2026-12-03 00:39:46 [info     ] cache_lookup_miss              question='Show total exposure by region'
+2026-12-03 00:39:46 [info     ] schema_context_retrieved       chars=10164 passages=5
+2026-12-03 00:39:47 [info     ] generate_sql_success           question='Show total exposure by region' sql_length=277
+Cache miss! Now let me execute the generated SQL.
+Tool #7: execute_sql
+2026-12-03 00:39:49 [info     ] execute_sql_start              sql_preview='SELECT\n    region,\n    SUM(notional_amount)  AS total_exposure,\n    COUNT(*)              AS positions\nFROM public.counterparty_exposure\nWHERE exposure_date = (SELECT MAX(exposure_date) FROM public.co'
+2026-12-03 00:39:49 [info     ] rds_postgresql_connected       database=analytics_db
+2026-12-03 00:39:49 [info     ] query_executed                 rows=4
+2026-12-03 00:39:49 [info     ] execute_sql_success            row_count=4
+Great results! Let me cache this for future use.
+Tool #8: cache_write
+2026-12-03 00:39:51 [info     ] cache_write_start              query_type=aggregation question='Show total exposure by region'
+2026-12-03 00:39:51 [info     ] cache_initialized              endpoint=clustercfg.text-to-sql-agent-semantic-cache.<cluster-id>.memorydb.us-east-1.amazonaws.com threshold=0.7
+2026-12-03 00:39:51 [info     ] cache_index_exists
+2026-12-03 00:39:51 [info     ] cache_stored                   doc_id=query:d5e91e6186b4c476
+2026-12-03 00:39:51 [info     ] cache_write_success            question='Show total exposure by region'
+Here's a summary of **total exposure by region** as of the latest available snapshot date, covering **1,633 positions** and a combined notional of ~**$410.6 billion**:
+
+| # | Region | Total Exposure | Positions |
+|---|--------|---------------|-----------|
+| 1 | 🌎 **AMER** | $140.1B | 533 |
+| 2 | 🌍 **EMEA** | $96.2B | 391 |
+| 3 | 🌏 **APAC** | $94.5B | 374 |
+| 4 | 🌎 **LATAM** | $79.9B | 335 |
+
+### Key Takeaways:
+- **AMER dominates** with ~34% of total exposure ($140.1B), nearly 1.5× that of any other region.
+- **EMEA and APAC are closely matched**, with only a ~$1.7B difference (~0.4% gap).
+- **LATAM is the smallest** region at $79.9B, roughly 57% of AMER's exposure.
+- Exposure is **broadly distributed** — no single region holds more than 34% of the total.
+
+> 💡 Note: The query uses only the **most recent exposure date** to reflect the current snapshot. Let me know if you'd like to see trends over time or drill down by counterparty or asset class!2026-12-03 00:39:55 [info     ] cache_initialized              endpoint=clustercfg.text-to-sql-agent-semantic-cache.<cluster-id>.memorydb.us-east-1.amazonaws.com threshold=0.7
+2026-12-03 00:39:55 [info     ] cache_answer_stored            doc_id=query:d5e91e6186b4c476 merged=True
+  ✅ 11.07s [🧠agent] | Show total exposure by region
+2026-12-03 00:39:55 [info     ] cache_initialized              endpoint=clustercfg.text-to-sql-agent-semantic-cache.<cluster-id>.memorydb.us-east-1.amazonaws.com threshold=0.7
+2026-12-03 00:39:55 [info     ] cache_index_exists
+2026-12-03 00:39:56 [info     ] cache_miss
+I'll start by checking the semantic cache for a similar question and looking up the relevant schema metadata simultaneously.
+Tool #9: cache_lookup
+
+Tool #10: generate_sql
+2026-12-03 00:39:58 [info     ] generate_sql_start             question='Who are our top 10 counterparties by exposure?'
+2026-12-03 00:39:58 [info     ] cache_lookup_start             question='Who are our top 10 counterparties by exposure?'
+2026-12-03 00:39:58 [info     ] cache_initialized              endpoint=clustercfg.text-to-sql-agent-semantic-cache.<cluster-id>.memorydb.us-east-1.amazonaws.com threshold=0.7
+2026-12-03 00:39:58 [info     ] cache_index_exists
+2026-12-03 00:39:58 [info     ] cache_miss
+2026-12-03 00:39:58 [info     ] cache_lookup_miss              question='Who are our top 10 counterparties by exposure?'
+2026-12-03 00:39:58 [info     ] schema_context_retrieved       chars=11815 passages=6
+2026-12-03 00:40:00 [info     ] generate_sql_success           question='Who are our top 10 counterparties by exposure?' sql_length=515
+Cache miss — now let me execute the generated SQL.
+Tool #11: execute_sql
+2026-12-03 00:40:02 [info     ] execute_sql_start              sql_preview='SELECT\n    c.counterparty_id,\n    c.legal_name,\n    c.sector,\n    c.region,\n    c.credit_rating,\n    SUM(e.notional_amount) AS total_exposure,\n    COUNT(*)               AS positions\nFROM public.count'
+2026-12-03 00:40:02 [info     ] rds_postgresql_connected       database=analytics_db
+2026-12-03 00:40:02 [info     ] query_executed                 rows=10
+2026-12-03 00:40:02 [info     ] execute_sql_success            row_count=10
+Results are in! Let me cache this for future use.
+Tool #12: cache_write
+2026-12-03 00:40:08 [info     ] cache_write_start              query_type=aggregation question='Who are our top 10 counterparties by exposure?'
+2026-12-03 00:40:08 [info     ] cache_initialized              endpoint=clustercfg.text-to-sql-agent-semantic-cache.<cluster-id>.memorydb.us-east-1.amazonaws.com threshold=0.7
+2026-12-03 00:40:08 [info     ] cache_index_exists
+2026-12-03 00:40:09 [info     ] cache_stored                   doc_id=query:fbdff714ffd63296
+2026-12-03 00:40:09 [info     ] cache_write_success            question='Who are our top 10 counterparties by exposure?'
+Here are your **Top 10 Counterparties by Total Notional Exposure** (as of the latest snapshot):
+
+| Rank | Counterparty | Sector | Region | Rating | Total Exposure | Positions |
+|------|---|---|---|---|---|---|
+| 1 | **Nordic Investments** | Corporate | AMER | A | **$5.42B** | 17 |
+| 2 | **Pacific Partners LLC** | Hedge Fund | EMEA | A | **$5.06B** | 18 |
+| 3 | **Atlas Finanz AG** | Sovereign | AMER | A | **$4.90B** | 19 |
+| 4 | **Harbor Partners LLC** | Insurance | AMER | AA | **$4.63B** | 19 |
+| 5 | **Crown Partners LLC** | Insurance | AMER | A | **$4.42B** | 15 |
+| 6 | **Meridian Bank plc** | Banking | APAC | BB | **$4.36B** | 16 |
+| 7 | **Crown Securities Ltd** | Insurance | LATAM | A | **$4.33B** | 17 |
+| 8 | **Meridian Finanz AG** | Banking | LATAM | BBB | **$4.25B** | 14 |
+| 9 | **Pacific Finanz AG** | Banking | APAC | A | **$4.24B** | 16 |
+| 10 | **Atlas Bank plc** | Banking | AMER | BBB | **$4.18B** | 16 |
+
+### Key Highlights:
+- 📊 **Total combined exposure**: ~$44.8B across the top 10
+- 🏆 **Nordic Investments** leads at $5.42B, followed closely by **Pacific Partners LLC** ($5.06B)
+- ⚠️ **Credit risk flag**: **Meridian Bank plc** (rank 6) carries a **BB** rating — the lowest among the top 10 — with $4.36B exposure
+- 🌎 **AMER dominates**: 5 of the 10 top counterparties are in the Americas region
+- 🏦 **Banking sector** is most represented (4 counterparties), followed by **Insurance** (3)
+
+Would you like to drill deeper into any specific counterparty, sector, or region?2026-12-03 00:40:12 [info     ] cache_initialized              endpoint=clustercfg.text-to-sql-agent-semantic-cache.<cluster-id>.memorydb.us-east-1.amazonaws.com threshold=0.7
+2026-12-03 00:40:13 [info     ] cache_answer_stored            doc_id=query:fbdff714ffd63296 merged=True
+  ✅ 17.14s [🧠agent] | Who are our top 10 counterparties by exposure?
+2026-12-03 00:40:13 [info     ] cache_initialized              endpoint=clustercfg.text-to-sql-agent-semantic-cache.<cluster-id>.memorydb.us-east-1.amazonaws.com threshold=0.7
+2026-12-03 00:40:13 [info     ] cache_index_exists
+2026-12-03 00:40:13 [info     ] cache_miss
+I'll start by checking the semantic cache for a similar question and generating the SQL simultaneously. Let me look up the relevant schema context as well.
+Tool #13: cache_lookup
+
+Tool #14: generate_sql
+2026-12-03 00:40:16 [info     ] cache_lookup_start             question='How much uncollateralized exposure do we have to sub-investment-grade counterparties?'
+2026-12-03 00:40:16 [info     ] cache_initialized              endpoint=clustercfg.text-to-sql-agent-semantic-cache.<cluster-id>.memorydb.us-east-1.amazonaws.com threshold=0.7
+2026-12-03 00:40:16 [info     ] generate_sql_start             question='How much uncollateralized exposure do we have to sub-investment-grade counterparties?'
+2026-12-03 00:40:16 [info     ] cache_index_exists
+2026-12-03 00:40:16 [info     ] cache_miss
+2026-12-03 00:40:16 [info     ] cache_lookup_miss              question='How much uncollateralized exposure do we have to sub-investment-grade counterparties?'
+2026-12-03 00:40:16 [info     ] schema_context_retrieved       chars=11815 passages=6
+2026-12-03 00:40:17 [info     ] generate_sql_success           question='How much uncollateralized exposure do we have to sub-investment-grade counterparties?' sql_length=259
+Now let me execute this SQL query:
+Tool #15: execute_sql
+2026-12-03 00:40:18 [info     ] execute_sql_start              sql_preview="SELECT\n    SUM(notional_amount) AS uncollateralized_hy_exposure\nFROM public.counterparty_exposure\nWHERE is_collateralized = FALSE\n  AND risk_rating IN ('BB', 'B', 'CCC', 'D')\n  AND exposure_date = (SE"
+2026-12-03 00:40:19 [info     ] rds_postgresql_connected       database=analytics_db
+2026-12-03 00:40:19 [info     ] query_executed                 rows=1
+2026-12-03 00:40:19 [info     ] execute_sql_success            row_count=1
+Let me also fetch a breakdown by rating bucket for more granularity:
+Tool #16: execute_sql
+2026-12-03 00:40:21 [info     ] execute_sql_start              sql_preview='SELECT\n    risk_rating,\n    COUNT(DISTINCT counterparty_id)    AS counterparty_count,\n    SUM(notional_amount)               AS uncollateralized_exposure,\n    ROUND(SUM(notional_amount) * 100.0 /\n    '
+2026-12-03 00:40:21 [info     ] rds_postgresql_connected       database=analytics_db
+2026-12-03 00:40:21 [info     ] query_executed                 rows=4
+2026-12-03 00:40:21 [info     ] execute_sql_success            row_count=4
+
+Tool #17: cache_write
+2026-12-03 00:40:23 [info     ] cache_write_start              query_type=aggregation question='How much uncollateralized exposure do we have to sub-investment-grade counterparties?'
+2026-12-03 00:40:23 [info     ] cache_initialized              endpoint=clustercfg.text-to-sql-agent-semantic-cache.<cluster-id>.memorydb.us-east-1.amazonaws.com threshold=0.7
+2026-12-03 00:40:23 [info     ] cache_index_exists
+2026-12-03 00:40:23 [info     ] cache_stored                   doc_id=query:85e1cc27f3b0f45a
+2026-12-03 00:40:23 [info     ] cache_write_success            question='How much uncollateralized exposure do we have to sub-investment-grade counterparties?'
+## Uncollateralized Exposure to Sub-Investment-Grade Counterparties
+
+As of the most recent snapshot, **total uncollateralized exposure to sub-investment-grade counterparties is ~$43.95 billion** across **133 counterparties**.
+
+Here's the breakdown by rating bucket:
+
+| Rating | Counterparties | Uncollateralized Exposure | % of Total |
+|--------|---------------|--------------------------|------------|
+| **BB** | 66 | $24.59B | 55.93% |
+| **B** | 33 | $9.22B | 20.98% |
+| **CCC** | 25 | $8.21B | 18.68% |
+| **D** | 9 | $1.93B | 4.40% |
+| **Total** | **133** | **$43.95B** | **100%** |
+
+### Key Observations:
+- **BB-rated counterparties** dominate the exposure (~56%), representing the highest tier of sub-investment-grade — these carry the lowest default risk within this cohort.
+- **CCC and D-rated counterparties** (34 entities) account for ~$10.1B (~23% of total), which warrants closer attention given their elevated default risk.
+- The **9 counterparties rated D** (in default) represent $1.93B in uncollateralized exposure — these may require immediate remediation or provisioning.
+
+> **Note:** "Sub-investment-grade" is defined here as ratings of BB, B, CCC, and D (i.e., below BBB-). Uncollateralized exposure is based on `is_collateralized = FALSE`. If you'd like to include partial collateralization or use net MtM exposure instead of notional, I can adjust the query.2026-12-03 00:40:27 [info     ] cache_initialized              endpoint=clustercfg.text-to-sql-agent-semantic-cache.<cluster-id>.memorydb.us-east-1.amazonaws.com threshold=0.7
+2026-12-03 00:40:27 [info     ] cache_answer_stored            doc_id=query:85e1cc27f3b0f45a merged=True
+  ✅ 14.23s [🧠agent] | How much uncollateralized exposure do we have to s
+2026-12-03 00:40:28 [info     ] cache_initialized              endpoint=clustercfg.text-to-sql-agent-semantic-cache.<cluster-id>.memorydb.us-east-1.amazonaws.com threshold=0.7
+2026-12-03 00:40:28 [info     ] cache_index_exists
+2026-12-03 00:40:28 [info     ] cache_miss
+I'll start by checking the cache for a similar question and generating the SQL simultaneously!
+Tool #18: cache_lookup
+
+Tool #19: generate_sql
+2026-12-03 00:40:29 [info     ] generate_sql_start             question='Break down exposure by risk rating'
+2026-12-03 00:40:30 [info     ] cache_lookup_start             question='Break down exposure by risk rating'
+2026-12-03 00:40:30 [info     ] cache_initialized              endpoint=clustercfg.text-to-sql-agent-semantic-cache.<cluster-id>.memorydb.us-east-1.amazonaws.com threshold=0.7
+2026-12-03 00:40:30 [info     ] cache_index_exists
+2026-12-03 00:40:30 [info     ] cache_miss
+2026-12-03 00:40:30 [info     ] cache_lookup_miss              question='Break down exposure by risk rating'
+2026-12-03 00:40:30 [info     ] schema_context_retrieved       chars=10164 passages=5
+2026-12-03 00:40:33 [info     ] generate_sql_success           question='Break down exposure by risk rating' sql_length=1012
+Cache miss — now executing the generated SQL!
+Tool #20: execute_sql
+2026-12-03 00:40:35 [info     ] execute_sql_start              sql_preview='SELECT\n    risk_rating,\n    SUM(notional_amount)                                      AS total_exposure,\n    COUNT(*)                                                  AS positions,\n    ROUND(\n        '
+2026-12-03 00:40:35 [info     ] rds_postgresql_connected       database=analytics_db
+2026-12-03 00:40:35 [info     ] query_executed                 rows=8
+2026-12-03 00:40:35 [info     ] execute_sql_success            row_count=8
+Results are in — caching the answer now!
+Tool #21: cache_write
+2026-12-03 00:40:41 [info     ] cache_write_start              query_type=aggregation question='Break down exposure by risk rating'
+2026-12-03 00:40:41 [info     ] cache_initialized              endpoint=clustercfg.text-to-sql-agent-semantic-cache.<cluster-id>.memorydb.us-east-1.amazonaws.com threshold=0.7
+2026-12-03 00:40:41 [info     ] cache_index_exists
+2026-12-03 00:40:41 [info     ] cache_stored                   doc_id=query:cf97d745b6447730
+2026-12-03 00:40:41 [info     ] cache_write_success            question='Break down exposure by risk rating'
+Here's the full breakdown of exposure by risk rating as of the **latest snapshot date** (across **1,633 positions** totaling **~$410.6B**):
+
+---
+
+### 📊 Exposure by Risk Rating
+
+| Risk Rating | Total Exposure | Positions | % of Total | Uncollateralized Exposure | Uncoll. Positions |
+|---|---|---|---|---|---|
+| **AAA** | $23.1B | 82 | 5.62% | $10.3B | 41 |
+| **AA** | $60.4B | 259 | 14.71% | $24.0B | 103 |
+| **A** | $103.8B | 410 | 25.28% | $41.5B | 167 |
+| **BBB** | $109.4B | 438 | 26.65% | $43.6B | 176 |
+| **BB** | $60.8B | 238 | 14.81% | $24.6B | 95 |
+| **B** | $27.3B | 106 | 6.65% | $9.2B | 36 |
+| **CCC** | $18.9B | 73 | 4.61% | $8.2B | 31 |
+| **D** | $6.8B | 27 | 1.67% | $1.9B | 9 |
+
+---
+
+### 🔑 Key Takeaways
+
+| Bucket | Total Exposure | % of Total |
+|---|---|---|
+| 🟢 **Investment Grade** (AAA–BBB) | ~$296.7B | **72.3%** |
+| 🔴 **High Yield / Distressed** (BB–D) | ~$113.9B | **27.7%** |
+
+- **BBB is the single largest bucket** at 26.65% ($109.4B, 438 positions) — the lowest rung of investment grade, worth monitoring for potential downgrades.
+- **A-rated** positions are a close second at 25.28% ($103.8B).
+- **Uncollateralized exposure** is notably high within each band — for example, ~$43.6B of BBB exposure and ~$41.5B of A-rated exposure are uncollateralized, representing meaningful credit risk.
+- **D-rated** (defaulted) exposure is the smallest at $6.8B but carries 9 uncollateralized positions (~$1.9B) with no protection.
+
+Would you like to drill further into any specific rating band, compare trends over time, or filter by counterparty or sector?2026-12-03 00:40:46 [info     ] cache_initialized              endpoint=clustercfg.text-to-sql-agent-semantic-cache.<cluster-id>.memorydb.us-east-1.amazonaws.com threshold=0.7
+2026-12-03 00:40:46 [info     ] cache_answer_stored            doc_id=query:cf97d745b6447730 merged=True
+  ✅ 18.57s [🧠agent] | Break down exposure by risk rating
+2026-12-03 00:40:47 [info     ] cache_initialized              endpoint=clustercfg.text-to-sql-agent-semantic-cache.<cluster-id>.memorydb.us-east-1.amazonaws.com threshold=0.7
+2026-12-03 00:40:47 [info     ] cache_index_exists
+2026-12-03 00:40:47 [info     ] cache_miss
+I'll start by checking the semantic cache and generating the SQL simultaneously to save time!
+Tool #22: cache_lookup
+
+Tool #23: generate_sql
+2026-12-03 00:40:49 [info     ] cache_lookup_start             question='Which active counterparties are rated below investment grade?'
+2026-12-03 00:40:49 [info     ] generate_sql_start             question='Which active counterparties are rated below investment grade?'
+2026-12-03 00:40:49 [info     ] cache_initialized              endpoint=clustercfg.text-to-sql-agent-semantic-cache.<cluster-id>.memorydb.us-east-1.amazonaws.com threshold=0.7
+2026-12-03 00:40:49 [info     ] cache_index_exists
+2026-12-03 00:40:49 [info     ] cache_miss
+2026-12-03 00:40:49 [info     ] cache_lookup_miss              question='Which active counterparties are rated below investment grade?'
+2026-12-03 00:40:49 [info     ] schema_context_retrieved       chars=14119 passages=7
+2026-12-03 00:40:51 [info     ] generate_sql_success           question='Which active counterparties are rated below investment grade?' sql_length=250
+Cache miss — now let me execute the generated SQL!
+Tool #24: execute_sql
+2026-12-03 00:40:52 [info     ] execute_sql_start              sql_preview="SELECT\n    counterparty_id,\n    legal_name,\n    sector,\n    region,\n    credit_rating,\n    onboarding_date\nFROM public.counterparties\nWHERE is_active = TRUE\n  AND credit_rating IN ('BB', 'B', 'CCC', '"
+2026-12-03 00:40:52 [info     ] rds_postgresql_connected       database=analytics_db
+2026-12-03 00:40:52 [info     ] query_executed                 rows=38
+2026-12-03 00:40:52 [info     ] execute_sql_success            row_count=38
+Results are in! Let me cache this for future use.
+Tool #25: cache_write
+2026-12-03 00:40:56 [info     ] cache_write_start              query_type=lookup question='Which active counterparties are rated below investment grade?'
+2026-12-03 00:40:56 [info     ] cache_initialized              endpoint=clustercfg.text-to-sql-agent-semantic-cache.<cluster-id>.memorydb.us-east-1.amazonaws.com threshold=0.7
+2026-12-03 00:40:56 [info     ] cache_index_exists
+2026-12-03 00:40:56 [info     ] cache_stored                   doc_id=query:dfdfc3f73c84a77d
+2026-12-03 00:40:56 [info     ] cache_write_success            question='Which active counterparties are rated below investment grade?'
+Here is a summary of the **38 active counterparties rated below investment grade**, grouped by rating:
+
+---
+
+### 📊 Summary by Credit Rating
+
+| Rating | # of Counterparties | Description |
+|--------|-------------------|-------------|
+| **BB** | 19 | Speculative — highest sub-IG tier |
+| **B** | 11 | Highly speculative |
+| **CCC** | 5 | Substantial credit risk |
+| **D** | 3 | In default |
+
+---
+
+### 🔴 D-Rated (Defaulted) — Highest Risk
+| Legal Name | Sector | Region | Onboarded |
+|---|---|---|---|
+| Cardinal Partners LLC | Banking | APAC | 2024-09-21 |
+| Pacific Asset Management | Corporate | APAC | 2025-01-10 |
+| Pacific Bank plc | Corporate | LATAM | 2025-03-06 |
+
+---
+
+### 🟠 CCC-Rated — Substantial Risk
+| Legal Name | Sector | Region | Onboarded |
+|---|---|---|---|
+| Atlas Holdings | Hedge Fund | AMER | 2023-09-21 |
+| Cardinal Capital Group | Corporate | APAC | 2023-03-26 |
+| Sterling Capital Group | Corporate | LATAM | 2023-06-14 |
+| Sterling Finanz AG | Corporate | EMEA | 2026-03-09 |
+| Summit Bank plc | Asset Manager | AMER | 2024-06-10 |
+
+---
+
+### 🟡 B-Rated — Highly Speculative (11 counterparties)
+Includes entities such as *Atlas Partners LLC*, *Harbor Holdings*, *Meridian Partners LLC*, *Nordic Holdings*, and *Pacific Finanz AG* across LATAM, APAC, AMER, and EMEA.
+
+---
+
+### 🟢 BB-Rated — Speculative (19 counterparties)
+Includes entities such as *Cardinal Asset Management*, *Deutsche Securities Ltd*, *Nordic Bank plc*, *Sterling Asset Management*, and *Vertex Investments* across all regions.
+
+---
+
+### Key Observations:
+- **3 counterparties are in default (D)** — these warrant immediate attention for credit risk management.
+- **EMEA** has the highest concentration of below-IG counterparties.
+- **Corporate** is the most common sector among these counterparties.
+- The filter applied was `is_active = TRUE` — if you'd like to see all counterparties regardless of active status, I can adjust the query.2026-12-03 00:41:02 [info     ] cache_initialized              endpoint=clustercfg.text-to-sql-agent-semantic-cache.<cluster-id>.memorydb.us-east-1.amazonaws.com threshold=0.7
+2026-12-03 00:41:02 [info     ] cache_answer_stored            doc_id=query:dfdfc3f73c84a77d merged=True
+  ✅ 15.00s [🧠agent] | Which active counterparties are rated below invest
+2026-12-03 00:41:02 [info     ] cache_initialized              endpoint=clustercfg.text-to-sql-agent-semantic-cache.<cluster-id>.memorydb.us-east-1.amazonaws.com threshold=0.7
+2026-12-03 00:41:02 [info     ] cache_index_exists
+2026-12-03 00:41:03 [info     ] cache_miss
+I'll start by checking the semantic cache for a similar question and looking up relevant schema information simultaneously.
+Tool #26: cache_lookup
+
+Tool #27: generate_sql
+2026-12-03 00:41:04 [info     ] cache_lookup_start             question='What is the net mark-to-market by desk?'
+2026-12-03 00:41:04 [info     ] cache_initialized              endpoint=clustercfg.text-to-sql-agent-semantic-cache.<cluster-id>.memorydb.us-east-1.amazonaws.com threshold=0.7
+2026-12-03 00:41:04 [info     ] generate_sql_start             question='What is the net mark-to-market by desk?'
+2026-12-03 00:41:04 [info     ] cache_index_exists
+2026-12-03 00:41:04 [info     ] cache_miss
+2026-12-03 00:41:04 [info     ] cache_lookup_miss              question='What is the net mark-to-market by desk?'
+2026-12-03 00:41:04 [info     ] schema_context_retrieved       chars=7815 passages=4
+2026-12-03 00:41:06 [info     ] generate_sql_success           question='What is the net mark-to-market by desk?' sql_length=256
+Cache miss. I have a generated SQL query. Let me execute it now.
+Tool #28: execute_sql
+2026-12-03 00:41:07 [info     ] execute_sql_start              sql_preview='SELECT\n    p.desk,\n    SUM(t.mark_to_market) AS net_mtm,\n    COUNT(t.trade_id)     AS live_trades\nFROM public.trades t\nJOIN public.portfolios p\n    ON t.portfolio_id = p.portfolio_id\nWHERE t.status = '
+2026-12-03 00:41:07 [info     ] rds_postgresql_connected       database=analytics_db
+2026-12-03 00:41:07 [info     ] query_executed                 rows=5
+2026-12-03 00:41:07 [info     ] execute_sql_success            row_count=5
+Results are in! Let me cache this for future use.
+Tool #29: cache_write
+2026-12-03 00:41:10 [info     ] cache_write_start              query_type=aggregation question='What is the net mark-to-market by desk?'
+2026-12-03 00:41:10 [info     ] cache_initialized              endpoint=clustercfg.text-to-sql-agent-semantic-cache.<cluster-id>.memorydb.us-east-1.amazonaws.com threshold=0.7
+2026-12-03 00:41:10 [info     ] cache_index_exists
+2026-12-03 00:41:11 [info     ] cache_stored                   doc_id=query:d3efd5a9c27c2e5e
+2026-12-03 00:41:11 [info     ] cache_write_success            question='What is the net mark-to-market by desk?'
+Here is the **Net Mark-to-Market (MTM) by Desk** across all 3,066 live trades:
+
+| Desk | Net MTM | Live Trades |
+|----------|----------------|-------------|
+| **FX** | +$26,251,550.51 | 471 |
+| **Repo** | +$20,472,632.26 | 685 |
+| **Credit** | -$16,203,043.32 | 522 |
+| **Rates** | -$50,948,431.53 | 600 |
+| **Equities** | -$112,286,005.92 | 788 |
+
+### Key Takeaways:
+- ✅ **Positive MTM Desks:** FX (+$26.3M) and Repo (+$20.5M) are the only profitable desks on a mark-to-market basis.
+- ❌ **Negative MTM Desks:** Equities (-$112.3M) is the largest drag, followed by Rates (-$50.9M) and Credit (-$16.2M).
+- 📊 **Overall Net MTM:** The firm-wide net position is approximately **-$132.7M**, heavily driven by the Equities desk.
+
+> **Note:** This aggregation is filtered to **live trades only**. I can remove that filter or apply additional filters (e.g., by currency, counterparty, or date range) if needed.2026-12-03 00:41:14 [info     ] cache_initialized              endpoint=clustercfg.text-to-sql-agent-semantic-cache.<cluster-id>.memorydb.us-east-1.amazonaws.com threshold=0.7
+2026-12-03 00:41:14 [info     ] cache_answer_stored            doc_id=query:d3efd5a9c27c2e5e merged=True
+  ✅ 11.29s [🧠agent] | What is the net mark-to-market by desk?
+2026-12-03 00:41:14 [info     ] cache_initialized              endpoint=clustercfg.text-to-sql-agent-semantic-cache.<cluster-id>.memorydb.us-east-1.amazonaws.com threshold=0.7
+2026-12-03 00:41:14 [info     ] cache_index_exists
+2026-12-03 00:41:14 [info     ] cache_miss
+I'll start by checking the semantic cache for a similar question and generating the SQL simultaneously!
+Tool #30: cache_lookup
+
+Tool #31: generate_sql
+2026-12-03 00:41:16 [info     ] generate_sql_start             question='Which live trades mature in the next 90 days?'
+2026-12-03 00:41:16 [info     ] cache_lookup_start             question='Which live trades mature in the next 90 days?'
+2026-12-03 00:41:16 [info     ] cache_initialized              endpoint=clustercfg.text-to-sql-agent-semantic-cache.<cluster-id>.memorydb.us-east-1.amazonaws.com threshold=0.7
+2026-12-03 00:41:16 [info     ] cache_index_exists
+2026-12-03 00:41:16 [info     ] cache_miss
+2026-12-03 00:41:16 [info     ] cache_lookup_miss              question='Which live trades mature in the next 90 days?'
+2026-12-03 00:41:17 [info     ] schema_context_retrieved       chars=7815 passages=4
+2026-12-03 00:41:18 [info     ] generate_sql_success           question='Which live trades mature in the next 90 days?' sql_length=373
+Cache miss — no prior result found. Let me now execute the generated SQL!
+Tool #32: execute_sql
+2026-12-03 00:41:20 [info     ] execute_sql_start              sql_preview='SELECT\n    t.trade_id,\n    t.portfolio_id,\n    t.counterparty_id,\n    t.trade_date,\n    t.maturity_date,\n    t.asset_class,\n    t.notional,\n    t.currency,\n    t.mark_to_market,\n    t.status\nFROM publ'
+2026-12-03 00:41:20 [info     ] rds_postgresql_connected       database=analytics_db
+2026-12-03 00:41:20 [info     ] query_executed                 rows=72
+2026-12-03 00:41:20 [info     ] execute_sql_success            row_count=72
+Now let me cache this result and present the summary.
+Tool #33: cache_write
+2026-12-03 00:41:24 [info     ] cache_write_start              query_type=lookup question='Which live trades mature in the next 90 days?'
+2026-12-03 00:41:24 [info     ] cache_initialized              endpoint=clustercfg.text-to-sql-agent-semantic-cache.<cluster-id>.memorydb.us-east-1.amazonaws.com threshold=0.7
+2026-12-03 00:41:24 [info     ] cache_index_exists
+2026-12-03 00:41:24 [info     ] cache_stored                   doc_id=query:da482266cb8a7298
+2026-12-03 00:41:24 [info     ] cache_write_success            question='Which live trades mature in the next 90 days?'
+Here's a summary of the results:
+
+---
+
+## 📅 Live Trades Maturing in the Next 90 Days
+
+**Total:** **72 live trades** are set to mature within the next 90 days.
+
+### Breakdown by Asset Class
+| Asset Class | Count |
+|---|---|
+| Equity Option | ~25 |
+| Interest Rate Swap | ~19 |
+| Repo | ~16 |
+| Credit Default Swap | ~9 |
+| FX Forward | ~8 |
+
+### Key Highlights
+
+- **Earliest maturity:** 3 Dec 2026 — two trades (an **Interest Rate Swap** in GBP with notional ~£76.2M and an **Equity Option** in USD with notional ~$187M)
+- **Latest in window:** 2 Mar 2027
+- **Currencies covered:** GBP, USD, EUR, JPY
+- **MtM range:** From **-$4.88M** (IRS, USD) to **+$4.99M** (FX Forward, JPY)
+- Trades are ordered by **soonest maturity first**, helping prioritise rollover or settlement decisions
+
+### Notable Near-Term Maturities (December 2026)
+| Maturity Date | Asset Class | Currency | Notional | MtM |
+|---|---|---|---|---|
+| 03 Dec 2026 | Interest Rate Swap | GBP | 76.2M | +1.55M |
+| 03 Dec 2026 | Equity Option | USD | 187.1M | +3.53M |
+| 06 Dec 2026 | Equity Option | GBP | 52.9M | -3.21M |
+| 08 Dec 2026 | Credit Default Swap | USD | 226.7M | +4.31M |
+| 09 Dec 2026 | FX Forward | GBP | 86.9M | +3.29M |
+
+---
+
+Would you like to filter further by asset class, currency, portfolio, or counterparty?2026-12-03 00:41:29 [info     ] cache_initialized              endpoint=clustercfg.text-to-sql-agent-semantic-cache.<cluster-id>.memorydb.us-east-1.amazonaws.com threshold=0.7
+2026-12-03 00:41:29 [info     ] cache_answer_stored            doc_id=query:da482266cb8a7298 merged=True
+  ✅ 14.83s [🧠agent] | Which live trades mature in the next 90 days?
+============================================================
+RUN 2 (warm — cache populated)
+============================================================
+2026-12-03 00:41:30 [info     ] cache_initialized              endpoint=clustercfg.text-to-sql-agent-semantic-cache.<cluster-id>.memorydb.us-east-1.amazonaws.com threshold=0.7
+2026-12-03 00:41:30 [info     ] cache_index_exists
+2026-12-03 00:41:30 [info     ] cache_hit                      similarity=0.9999885559054746
+2026-12-03 00:41:30 [info     ] cache_fastpath_hit             similarity=0.9999885559054746
+2026-12-03 00:41:30 [info     ] cache_shortcircuit_hit         match_type=exact similarity=0.9999885559054746
+  ✅ 0.17s [⚡cache] | What is our total exposure to APAC counterparties?
+2026-12-03 00:41:30 [info     ] cache_initialized              endpoint=clustercfg.text-to-sql-agent-semantic-cache.<cluster-id>.memorydb.us-east-1.amazonaws.com threshold=0.7
+2026-12-03 00:41:30 [info     ] cache_index_exists
+2026-12-03 00:41:30 [info     ] cache_hit                      similarity=0.9999885559082031
+2026-12-03 00:41:30 [info     ] cache_fastpath_hit             similarity=0.9999885559082031
+2026-12-03 00:41:30 [info     ] cache_shortcircuit_hit         match_type=exact similarity=0.9999885559082031
+  ✅ 0.16s [⚡cache] | Show total exposure by region
+2026-12-03 00:41:31 [info     ] cache_initialized              endpoint=clustercfg.text-to-sql-agent-semantic-cache.<cluster-id>.memorydb.us-east-1.amazonaws.com threshold=0.7
+2026-12-03 00:41:31 [info     ] cache_index_exists
+2026-12-03 00:41:31 [info     ] cache_hit                      similarity=0.9999886751156737
+2026-12-03 00:41:31 [info     ] cache_fastpath_hit             similarity=0.9999886751156737
+2026-12-03 00:41:31 [info     ] cache_shortcircuit_hit         match_type=exact similarity=0.9999886751156737
+  ✅ 0.15s [⚡cache] | Who are our top 10 counterparties by exposure?
+2026-12-03 00:41:32 [info     ] cache_initialized              endpoint=clustercfg.text-to-sql-agent-semantic-cache.<cluster-id>.memorydb.us-east-1.amazonaws.com threshold=0.7
+2026-12-03 00:41:32 [info     ] cache_index_exists
+2026-12-03 00:41:32 [info     ] cache_hit                      similarity=0.9999886751156737
+2026-12-03 00:41:32 [info     ] cache_fastpath_hit             similarity=0.9999886751156737
+2026-12-03 00:41:32 [info     ] cache_shortcircuit_hit         match_type=exact similarity=0.9999886751156737
+  ✅ 0.17s [⚡cache] | How much uncollateralized exposure do we have to s
+2026-12-03 00:41:32 [info     ] cache_initialized              endpoint=clustercfg.text-to-sql-agent-semantic-cache.<cluster-id>.memorydb.us-east-1.amazonaws.com threshold=0.7
+2026-12-03 00:41:32 [info     ] cache_index_exists
+2026-12-03 00:41:32 [info     ] cache_hit                      similarity=0.9999885559054746
+2026-12-03 00:41:32 [info     ] cache_fastpath_hit             similarity=0.9999885559054746
+2026-12-03 00:41:32 [info     ] cache_shortcircuit_hit         match_type=exact similarity=0.9999885559054746
+  ✅ 0.16s [⚡cache] | Break down exposure by risk rating
+2026-12-03 00:41:33 [info     ] cache_initialized              endpoint=clustercfg.text-to-sql-agent-semantic-cache.<cluster-id>.memorydb.us-east-1.amazonaws.com threshold=0.7
+2026-12-03 00:41:33 [info     ] cache_index_exists
+2026-12-03 00:41:33 [info     ] cache_hit                      similarity=0.9999886751156737
+2026-12-03 00:41:33 [info     ] cache_fastpath_hit             similarity=0.9999886751156737
+2026-12-03 00:41:33 [info     ] cache_shortcircuit_hit         match_type=exact similarity=0.9999886751156737
+  ✅ 0.19s [⚡cache] | Which active counterparties are rated below invest
+2026-12-03 00:41:34 [info     ] cache_initialized              endpoint=clustercfg.text-to-sql-agent-semantic-cache.<cluster-id>.memorydb.us-east-1.amazonaws.com threshold=0.7
+2026-12-03 00:41:34 [info     ] cache_index_exists
+2026-12-03 00:41:34 [info     ] cache_hit                      similarity=0.9999885559082031
+2026-12-03 00:41:34 [info     ] cache_fastpath_hit             similarity=0.9999885559082031
+2026-12-03 00:41:34 [info     ] cache_shortcircuit_hit         match_type=exact similarity=0.9999885559082031
+  ✅ 0.16s [⚡cache] | What is the net mark-to-market by desk?
+2026-12-03 00:41:34 [info     ] cache_initialized              endpoint=clustercfg.text-to-sql-agent-semantic-cache.<cluster-id>.memorydb.us-east-1.amazonaws.com threshold=0.7
+2026-12-03 00:41:34 [info     ] cache_index_exists
+2026-12-03 00:41:34 [info     ] cache_hit                      similarity=0.9999885559082031
+2026-12-03 00:41:34 [info     ] cache_fastpath_hit             similarity=0.9999885559082031
+2026-12-03 00:41:34 [info     ] cache_shortcircuit_hit         match_type=exact similarity=0.9999885559082031
+  ✅ 0.16s [⚡cache] | Which live trades mature in the next 90 days?
+
+============================================================
+BENCHMARK RESULTS
+============================================================
+
+Run 1 (cold):
+  Accuracy: 8/8 (100%)
+  Latency — Mean: 14.20s | Median: 14.53s | Min: 11.07s | Max: 18.57s
+
+Run 2 (warm):
+  Accuracy: 8/8 (100%)
+  Latency — Mean: 0.17s | Median: 0.16s | Min: 0.15s | Max: 0.19s
+
+  Cache speedup: 85.1x faster on warm run
+  Warm-run cache short-circuits: 8/8 (served without invoking the LLM)

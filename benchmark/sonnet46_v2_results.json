@@ -1,0 +1,836 @@
+{
+  "generated": "2026-12-03",
+  "round": 2,
+  "code_commit": "0770989",
+  "image_tag": "v2",
+  "runtime_version": 3,
+  "fixes_under_test": [
+    "agent.py clears conversation history before each agent run",
+    "semantic_cache.store_answer() keeps the SQL and result written by cache_write",
+    "correct_sql.py classifies Postgres 'column ... does not exist' as schema",
+    "system_prompt.txt: apply only filters the question asks for",
+    "sample_queries.md: top-10 groups by counterparty_id; maturing trades exclude already-matured ones (KB re-synced)"
+  ],
+  "model": {
+    "sql": "us.anthropic.claude-sonnet-4-6",
+    "cache_verify": "us.anthropic.claude-haiku-4-5-20251001-v1:0",
+    "embeddings": "amazon.titan-embed-text-v2:0"
+  },
+  "setup": {
+    "benchmark_host": "in-VPC EC2 t4g.medium (AL2023 arm64, Python 3.11), us-east-1; code from commit 0770989",
+    "database": "RDS PostgreSQL 16, seeded by benchmark/02_seed_data.py (counterparties 150, portfolios 40, counterparty_exposure 8000, trades 6000)",
+    "cache": "MemoryDB; FLUSHALL and empty index before each cold run",
+    "knowledge_base": "Re-synced from metadata/ (root prefixes, as scripts/sync_metadata.sh does). Stale table-metadata/ copies from the first deployment were deleted and removed from the index.",
+    "capture_method": "benchmark.py ran unchanged; a wrapper around src.agent.answer_question recorded the tool calls (SQL, retries, answer) from agent.messages after each agent answer.",
+    "correctness_method": "Agent SQL (benchmark: the SQL passed to cache_write; AgentCore: the sql field of the MemoryDB entry) and a reference SQL were run on the seeded database and compared on key columns (numbers to 2 dp). q003 reference = per-counterparty_id top-10 ranking; q008 reference = live trades maturing between CURRENT_DATE and CURRENT_DATE + 90 days.",
+    "token_source": "AgentCore cold-run traces, botocore 'chat us.anthropic.claude-sonnet-4-6' spans, gen_ai.usage.input_tokens / output_tokens (every Sonnet request, including generate_sql's direct Converse call)."
+  },
+  "benchmark_summary": {
+    "run1_cold": {
+      "succeeded": "8/8",
+      "correct": "8/8",
+      "from_cache": "0/8",
+      "mean_s": 14.2,
+      "median_s": 14.53,
+      "min_s": 11.07,
+      "max_s": 18.57
+    },
+    "run2_warm": {
+      "succeeded": "8/8",
+      "correct": "8/8",
+      "from_cache": "8/8",
+      "mean_s": 0.17,
+      "median_s": 0.16,
+      "min_s": 0.15,
+      "max_s": 0.19
+    },
+    "cache_speedup_mean": 85.1,
+    "correction_retries_total": 0
+  },
+  "agentcore_summary": {
+    "run1_cold": {
+      "ok": "8/8",
+      "from_cache": "0/8",
+      "correct": "8/8",
+      "first_call_round_trip_s": 19.72,
+      "first_call_agent_ms": 17059,
+      "round_trip": {
+        "mean_s": 17.01,
+        "median_s": 17.12,
+        "min_s": 11.83,
+        "max_s": 25.21
+      },
+      "agent_ms_mean": 16468
+    },
+    "run2_warm": {
+      "ok": "8/8",
+      "from_cache": "8/8",
+      "round_trip": {
+        "mean_s": 0.4,
+        "median_s": 0.37,
+        "min_s": 0.33,
+        "max_s": 0.51
+      },
+      "agent_ms_mean": 176
+    },
+    "cold_sonnet_tokens": {
+      "total_calls": 40,
+      "mean_calls_per_question": 5,
+      "total_input_tokens": 168098,
+      "mean_input_tokens": 21012,
+      "total_output_tokens": 13512,
+      "mean_output_tokens": 1689,
+      "first_call_input_tokens_range": [
+        2618,
+        2633
+      ],
+      "input_tokens_monotonic_increase": false,
+      "note": "The first Sonnet call of every question uses 2,618-2,633 input tokens, so no earlier question is carried over. q008 is higher because its 72-row execute_sql result enters the context from the 4th call on (15.7k)."
+    },
+    "warm_sonnet_calls_total": 0,
+    "warm_haiku_calls_total": 0
+  },
+  "cache_entry_check": {
+    "command": "HGETALL on every query:* key after the AgentCore run (embedding shown as byte length)",
+    "all_8_have_nonempty_sql_result_answer": true,
+    "example": {
+      "key": "query:d3efd5a9c27c2e5e",
+      "question": "What is the net mark-to-market by desk?",
+      "sql": "SELECT\n    p.desk,\n    SUM(t.mark_to_market) AS net_mtm,\n    COUNT(t.trade_id)     AS live_trade_count\nFROM public.trades t\nJOIN public.portfolios p\n    ON t.portfolio_id = p.portfolio_id\nWHERE t.status = 'live'\nGROUP BY p.desk\nORDER BY net_mtm DESC\nLIMIT 1000;",
+      "result": [
+        {
+          "desk": "FX",
+          "net_mtm": "26251550.51",
+          "live_trade_count": 471
+        },
+        {
+          "desk": "Repo",
+          "net_mtm": "20472632.26",
+          "live_trade_count": 685
+        },
+        {
+          "desk": "Credit",
+          "net_mtm": "-16203043.32",
+          "live_trade_count": 522
+        },
+        {
+          "desk": "Rates",
+          "net_mtm": "-50948431.53",
+          "live_trade_count": 600
+        },
+        {
+          "desk": "Equities",
+          "net_mtm": "-112286005.92",
+          "live_trade_count": 788
+        }
+      ],
+      "answer_chars": 881,
+      "embedding_bytes": 4096,
+      "timestamp": "1796258228"
+    },
+    "limitation": "result is whatever the model passed to cache_write; for large result sets it is a sample (q008 stored 1 row + '... 72 rows total', q006 stored 2 of 38 rows). sql is always complete."
+  },
+  "runtime_log_grep": {
+    "window": "2026-12-03T00:30:00Z-00:40:00Z",
+    "counts": {
+      "ResourceNotFoundException": 0,
+      "AccessDenied": 0,
+      "Legacy": 0
+    }
+  },
+  "model_lifecycle_check": {
+    "us-east-1 anthropic.claude-haiku-4-5-20251001-v1:0": "ACTIVE",
+    "us-east-1 anthropic.claude-sonnet-4-6": "ACTIVE",
+    "us-east-2 anthropic.claude-haiku-4-5-20251001-v1:0": "ACTIVE",
+    "us-east-2 anthropic.claude-sonnet-4-6": "ACTIVE",
+    "us-west-2 anthropic.claude-haiku-4-5-20251001-v1:0": "ACTIVE",
+    "us-west-2 anthropic.claude-sonnet-4-6": "ACTIVE"
+  },
+  "comparison_with_round_1": {
+    "benchmark_cold_mean_s": [
+      20.28,
+      14.2
+    ],
+    "benchmark_cold_max_s": [
+      43.55,
+      18.57
+    ],
+    "agentcore_cold_round_trip_mean_s": [
+      18.74,
+      17.01
+    ],
+    "agentcore_cold_sonnet_input_tokens_total": [
+      474269,
+      168098
+    ],
+    "agentcore_cold_sonnet_calls_total": [
+      46,
+      40
+    ],
+    "correct_benchmark": [
+      "7/8",
+      "8/8"
+    ],
+    "source": "round 1 values from benchmark/sonnet46_results.json"
+  },
+  "questions": [
+    {
+      "id": "q001",
+      "question": "What is our total exposure to APAC counterparties?",
+      "category": "exposure",
+      "reference_sql": "SELECT SUM(notional_amount) AS total_exposure FROM public.counterparty_exposure WHERE region='APAC' AND exposure_date=(SELECT MAX(exposure_date) FROM public.counterparty_exposure)",
+      "benchmark_cold": {
+        "latency_s": 11.45,
+        "source": "agent",
+        "sql": "SELECT SUM(e.notional_amount) AS total_exposure\nFROM public.counterparty_exposure e\nWHERE e.region = 'APAC'\n  AND e.exposure_date = (SELECT MAX(exposure_date) FROM public.counterparty_exposure);",
+        "all_executed_sql": [
+          "SELECT SUM(e.notional_amount) AS total_exposure\nFROM public.counterparty_exposure e\nWHERE e.region = 'APAC'\n  AND e.exposure_date = (SELECT MAX(exposure_date) FROM public.counterparty_exposure);"
+        ],
+        "final_answer": "## Total Exposure to APAC Counterparties\n\n**~$94.47 Billion** *(specifically $94,465,309,951.95)*\n\nThis figure represents the sum of `notional_amount` across all APAC-region counterparties as of the **most recent exposure snapshot date** in our system, ensuring no double-counting of historical records.\n\n---\n\n**Notes:**\n- The query filters by `region = 'APAC'` — if your APAC definition includes sub-regions or specific country codes rather than a single region label, we can refine the filter accordingly.\n- No additional filters (e.g., active status, instrument type) were applied beyond what was asked. Let me know if you'd like to slice this further — for example, by **counterparty, instrument type, currency, or portfolio**.\n",
+        "correction_retries": 0,
+        "execute_sql_errors": 0,
+        "tool_calls": [
+          "cache_lookup",
+          "generate_sql",
+          "execute_sql",
+          "cache_write"
+        ],
+        "correct": true,
+        "correctness_note": "result set matches reference on total_exposure",
+        "agent_row_count": 1,
+        "reference_row_count": 1,
+        "strands_agent_loop_tokens": {
+          "inputTokens": 12351,
+          "outputTokens": 750,
+          "totalTokens": 13101
+        }
+      },
+      "benchmark_warm": {
+        "latency_s": 0.17,
+        "source": "cache",
+        "match_type": "exact",
+        "similarity": 0.9999885559054746,
+        "final_answer_identical_to_cold": true,
+        "correction_retries": 0,
+        "correct": true
+      },
+      "agentcore_runtime": {
+        "cold_round_trip_s": 19.72,
+        "cold_agent_ms": 17059,
+        "cold_source": "agent",
+        "warm_round_trip_s": 0.42,
+        "warm_agent_ms": 168,
+        "warm_source": "cache",
+        "sql": "SELECT SUM(e.notional_amount) AS total_exposure\nFROM public.counterparty_exposure e\nWHERE e.region = 'APAC'\n  AND e.exposure_date = (SELECT MAX(exposure_date) FROM public.counterparty_exposure);",
+        "correct": true,
+        "correctness_note": "result set matches reference on total_exposure",
+        "cold_trace_id": "6b10b93c63d5a4bc4dcc31d72d47aed5",
+        "cold_trace_spans": 33,
+        "cold_sonnet_calls": 5,
+        "cold_sonnet_input_tokens": 16853,
+        "cold_sonnet_output_tokens": 834,
+        "cold_sonnet_call_input_tokens": [
+          2626,
+          4521,
+          3014,
+          3192,
+          3500
+        ],
+        "warm_trace_id": "6b10b9c721a9dd946f7f5d970509631a",
+        "warm_sonnet_calls": 0,
+        "warm_haiku_calls": 0,
+        "cache_entry": {
+          "key": "query:7584689b89d0f2d2",
+          "fields": [
+            "answer",
+            "embedding",
+            "question",
+            "result",
+            "sql",
+            "timestamp"
+          ],
+          "sql_chars": 194,
+          "result_chars": 38,
+          "answer_chars": 542,
+          "ttl_s_at_check": 86207
+        }
+      }
+    },
+    {
+      "id": "q002",
+      "question": "Show total exposure by region",
+      "category": "exposure",
+      "reference_sql": "SELECT region, SUM(notional_amount) AS total_exposure FROM public.counterparty_exposure WHERE exposure_date=(SELECT MAX(exposure_date) FROM public.counterparty_exposure) GROUP BY region",
+      "benchmark_cold": {
+        "latency_s": 11.07,
+        "source": "agent",
+        "sql": "SELECT\n    region,\n    SUM(notional_amount)  AS total_exposure,\n    COUNT(*)              AS positions\nFROM public.counterparty_exposure\nWHERE exposure_date = (SELECT MAX(exposure_date) FROM public.counterparty_exposure)\nGROUP BY region\nORDER BY total_exposure DESC\nLIMIT 1000;",
+        "all_executed_sql": [
+          "SELECT\n    region,\n    SUM(notional_amount)  AS total_exposure,\n    COUNT(*)              AS positions\nFROM public.counterparty_exposure\nWHERE exposure_date = (SELECT MAX(exposure_date) FROM public.counterparty_exposure)\nGROUP BY region\nORDER BY total_exposure DESC\nLIMIT 1000;"
+        ],
+        "final_answer": "Here's a summary of **total exposure by region** as of the latest available snapshot date, covering **1,633 positions** and a combined notional of ~**$410.6 billion**:\n\n| # | Region | Total Exposure | Positions |\n|---|--------|---------------|-----------|\n| 1 | 🌎 **AMER** | $140.1B | 533 |\n| 2 | 🌍 **EMEA** | $96.2B | 391 |\n| 3 | 🌏 **APAC** | $94.5B | 374 |\n| 4 | 🌎 **LATAM** | $79.9B | 335 |\n\n### Key Takeaways:\n- **AMER dominates** with ~34% of total exposure ($140.1B), nearly 1.5× that of any other region.\n- **EMEA and APAC are closely matched**, with only a ~$1.7B difference (~0.4% gap).\n- **LATAM is the smallest** region at $79.9B, roughly 57% of AMER's exposure.\n- Exposure is **broadly distributed** — no single region holds more than 34% of the total.\n\n> 💡 Note: The query uses only the **most recent exposure date** to reflect the current snapshot. Let me know if you'd like to see trends over time or drill down by counterparty or asset class!\n",
+        "correction_retries": 0,
+        "execute_sql_errors": 0,
+        "tool_calls": [
+          "cache_lookup",
+          "generate_sql",
+          "execute_sql",
+          "cache_write"
+        ],
+        "correct": true,
+        "correctness_note": "result set matches reference on region, total_exposure",
+        "agent_row_count": 4,
+        "reference_row_count": 4,
+        "strands_agent_loop_tokens": {
+          "inputTokens": 12642,
+          "outputTokens": 1058,
+          "totalTokens": 13700
+        }
+      },
+      "benchmark_warm": {
+        "latency_s": 0.16,
+        "source": "cache",
+        "match_type": "exact",
+        "similarity": 0.9999885559082031,
+        "final_answer_identical_to_cold": true,
+        "correction_retries": 0,
+        "correct": true
+      },
+      "agentcore_runtime": {
+        "cold_round_trip_s": 11.83,
+        "cold_agent_ms": 11669,
+        "cold_source": "agent",
+        "warm_round_trip_s": 0.35,
+        "warm_agent_ms": 168,
+        "warm_source": "cache",
+        "sql": "SELECT\n    region,\n    SUM(notional_amount)  AS total_exposure,\n    COUNT(*)              AS positions\nFROM public.counterparty_exposure\nWHERE exposure_date = (SELECT MAX(exposure_date) FROM public.counterparty_exposure)\nGROUP BY region\nORDER BY total_exposure DESC\nLIMIT 1000;",
+        "correct": true,
+        "correctness_note": "result set matches reference on region, total_exposure",
+        "cold_trace_id": "6b10b94f5f3d4b65668d53ef2afdce00",
+        "cold_trace_spans": 32,
+        "cold_sonnet_calls": 5,
+        "cold_sonnet_input_tokens": 15886,
+        "cold_sonnet_output_tokens": 1159,
+        "cold_sonnet_call_input_tokens": [
+          2618,
+          3239,
+          2996,
+          3290,
+          3743
+        ],
+        "warm_trace_id": "6b10b9c82a8f735f42b07ec057320ede",
+        "warm_sonnet_calls": 0,
+        "warm_haiku_calls": 0,
+        "cache_entry": {
+          "key": "query:d5e91e6186b4c476",
+          "fields": [
+            "answer",
+            "embedding",
+            "question",
+            "result",
+            "sql",
+            "timestamp"
+          ],
+          "sql_chars": 277,
+          "result_chars": 298,
+          "answer_chars": 908,
+          "ttl_s_at_check": 86219
+        }
+      }
+    },
+    {
+      "id": "q003",
+      "question": "Who are our top 10 counterparties by exposure?",
+      "category": "exposure",
+      "reference_sql": "SELECT c.counterparty_id, c.legal_name, SUM(e.notional_amount) AS total_exposure FROM public.counterparty_exposure e JOIN public.counterparties c ON e.counterparty_id=c.counterparty_id WHERE e.exposure_date=(SELECT MAX(exposure_date) FROM public.counterparty_exposure) GROUP BY c.counterparty_id, c.legal_name ORDER BY total_exposure DESC LIMIT 10",
+      "benchmark_cold": {
+        "latency_s": 17.14,
+        "source": "agent",
+        "sql": "SELECT\n    c.counterparty_id,\n    c.legal_name,\n    c.sector,\n    c.region,\n    c.credit_rating,\n    SUM(e.notional_amount) AS total_exposure,\n    COUNT(*)               AS positions\nFROM public.counterparty_exposure e\nJOIN public.counterparties c\n    ON e.counterparty_id = c.counterparty_id\nWHERE e.exposure_date = (SELECT MAX(exposure_date) FROM public.counterparty_exposure)\nGROUP BY\n    c.counterparty_id,\n    c.legal_name,\n    c.sector,\n    c.region,\n    c.credit_rating\nORDER BY total_exposure DESC\nLIMIT 10;",
+        "all_executed_sql": [
+          "SELECT\n    c.counterparty_id,\n    c.legal_name,\n    c.sector,\n    c.region,\n    c.credit_rating,\n    SUM(e.notional_amount) AS total_exposure,\n    COUNT(*)               AS positions\nFROM public.counterparty_exposure e\nJOIN public.counterparties c\n    ON e.counterparty_id = c.counterparty_id\nWHERE e.exposure_date = (SELECT MAX(exposure_date) FROM public.counterparty_exposure)\nGROUP BY\n    c.counterparty_id,\n    c.legal_name,\n    c.sector,\n    c.region,\n    c.credit_rating\nORDER BY total_exposure DESC\nLIMIT 10;"
+        ],
+        "final_answer": "Here are your **Top 10 Counterparties by Total Notional Exposure** (as of the latest snapshot):\n\n| Rank | Counterparty | Sector | Region | Rating | Total Exposure | Positions |\n|------|---|---|---|---|---|---|\n| 1 | **Nordic Investments** | Corporate | AMER | A | **$5.42B** | 17 |\n| 2 | **Pacific Partners LLC** | Hedge Fund | EMEA | A | **$5.06B** | 18 |\n| 3 | **Atlas Finanz AG** | Sovereign | AMER | A | **$4.90B** | 19 |\n| 4 | **Harbor Partners LLC** | Insurance | AMER | AA | **$4.63B** | 19 |\n| 5 | **Crown Partners LLC** | Insurance | AMER | A | **$4.42B** | 15 |\n| 6 | **Meridian Bank plc** | Banking | APAC | BB | **$4.36B** | 16 |\n| 7 | **Crown Securities Ltd** | Insurance | LATAM | A | **$4.33B** | 17 |\n| 8 | **Meridian Finanz AG** | Banking | LATAM | BBB | **$4.25B** | 14 |\n| 9 | **Pacific Finanz AG** | Banking | APAC | A | **$4.24B** | 16 |\n| 10 | **Atlas Bank plc** | Banking | AMER | BBB | **$4.18B** | 16 |\n\n### Key Highlights:\n- 📊 **Total combined exposure**: ~$44.8B across the top 10\n- 🏆 **Nordic Investments** leads at $5.42B, followed closely by **Pacific Partners LLC** ($5.06B)\n- ⚠️ **Credit risk flag**: **Meridian Bank plc** (rank 6) carries a **BB** rating — the lowest among the top 10 — with $4.36B exposure\n- 🌎 **AMER dominates**: 5 of the 10 top counterparties are in the Americas region\n- 🏦 **Banking sector** is most represented (4 counterparties), followed by **Insurance** (3)\n\nWould you like to drill deeper into any specific counterparty, sector, or region?\n",
+        "correction_retries": 0,
+        "execute_sql_errors": 0,
+        "tool_calls": [
+          "cache_lookup",
+          "generate_sql",
+          "execute_sql",
+          "cache_write"
+        ],
+        "correct": true,
+        "correctness_note": "result set matches reference on legal_name, total_exposure",
+        "agent_row_count": 10,
+        "reference_row_count": 10,
+        "strands_agent_loop_tokens": {
+          "inputTokens": 16035,
+          "outputTokens": 2511,
+          "totalTokens": 18546
+        }
+      },
+      "benchmark_warm": {
+        "latency_s": 0.15,
+        "source": "cache",
+        "match_type": "exact",
+        "similarity": 0.9999886751156737,
+        "final_answer_identical_to_cold": true,
+        "correction_retries": 0,
+        "correct": true
+      },
+      "agentcore_runtime": {
+        "cold_round_trip_s": 25.21,
+        "cold_agent_ms": 24842,
+        "cold_source": "agent",
+        "warm_round_trip_s": 0.33,
+        "warm_agent_ms": 175,
+        "warm_source": "cache",
+        "sql": "SELECT\n    c.counterparty_id,\n    c.legal_name,\n    c.sector,\n    c.region,\n    c.credit_rating,\n    SUM(e.notional_amount) AS total_exposure,\n    COUNT(*)               AS positions\nFROM public.counterparty_exposure e\nJOIN public.counterparties c\n    ON e.counterparty_id = c.counterparty_id\nWHERE e.exposure_date = (SELECT MAX(exposure_date) FROM public.counterparty_exposure)\nGROUP BY\n    c.counterparty_id,\n    c.legal_name,\n    c.sector,\n    c.region,\n    c.credit_rating\nORDER BY total_exposure DESC\nLIMIT 10;",
+        "correct": true,
+        "correctness_note": "result set matches reference on legal_name, total_exposure",
+        "cold_trace_id": "6b10b95b6329cb884f4e38ff32ba23f3",
+        "cold_trace_spans": 32,
+        "cold_sonnet_calls": 5,
+        "cold_sonnet_input_tokens": 19756,
+        "cold_sonnet_output_tokens": 2724,
+        "cold_sonnet_call_input_tokens": [
+          2626,
+          3740,
+          3177,
+          4339,
+          5874
+        ],
+        "warm_trace_id": "6b10b9c97b96f63b132a8ea42fb0c235",
+        "warm_sonnet_calls": 0,
+        "warm_haiku_calls": 0,
+        "cache_entry": {
+          "key": "query:fbdff714ffd63296",
+          "fields": [
+            "answer",
+            "embedding",
+            "question",
+            "result",
+            "sql",
+            "timestamp"
+          ],
+          "sql_chars": 515,
+          "result_chars": 2117,
+          "answer_chars": 1486,
+          "ttl_s_at_check": 86245
+        }
+      }
+    },
+    {
+      "id": "q004",
+      "question": "How much uncollateralized exposure do we have to sub-investment-grade counterparties?",
+      "category": "credit_risk",
+      "reference_sql": "SELECT SUM(notional_amount) AS uncollateralized_hy_exposure FROM public.counterparty_exposure WHERE is_collateralized=FALSE AND risk_rating IN ('BB','B','CCC','D') AND exposure_date=(SELECT MAX(exposure_date) FROM public.counterparty_exposure)",
+      "benchmark_cold": {
+        "latency_s": 14.23,
+        "source": "agent",
+        "sql": "SELECT\n    SUM(notional_amount) AS uncollateralized_hy_exposure\nFROM public.counterparty_exposure\nWHERE is_collateralized = FALSE\n  AND risk_rating IN ('BB', 'B', 'CCC', 'D')\n  AND exposure_date = (SELECT MAX(exposure_date) FROM public.counterparty_exposure);",
+        "all_executed_sql": [
+          "SELECT\n    SUM(notional_amount) AS uncollateralized_hy_exposure\nFROM public.counterparty_exposure\nWHERE is_collateralized = FALSE\n  AND risk_rating IN ('BB', 'B', 'CCC', 'D')\n  AND exposure_date = (SELECT MAX(exposure_date) FROM public.counterparty_exposure);",
+          "SELECT\n    risk_rating,\n    COUNT(DISTINCT counterparty_id)    AS counterparty_count,\n    SUM(notional_amount)               AS uncollateralized_exposure,\n    ROUND(SUM(notional_amount) * 100.0 /\n          SUM(SUM(notional_amount)) OVER (), 2) AS pct_of_total\nFROM public.counterparty_exposure\nWHERE is_collateralized = FALSE\n  AND risk_rating IN ('BB', 'B', 'CCC', 'D')\n  AND exposure_date = (SELECT MAX(exposure_date) FROM public.counterparty_exposure)\nGROUP BY risk_rating\nORDER BY\n    CASE risk_rating\n        WHEN 'BB'  THEN 1\n        WHEN 'B'   THEN 2\n        WHEN 'CCC' THEN 3\n        WHEN 'D'   THEN 4\n    END;"
+        ],
+        "final_answer": "## Uncollateralized Exposure to Sub-Investment-Grade Counterparties\n\nAs of the most recent snapshot, **total uncollateralized exposure to sub-investment-grade counterparties is ~$43.95 billion** across **133 counterparties**.\n\nHere's the breakdown by rating bucket:\n\n| Rating | Counterparties | Uncollateralized Exposure | % of Total |\n|--------|---------------|--------------------------|------------|\n| **BB** | 66 | $24.59B | 55.93% |\n| **B** | 33 | $9.22B | 20.98% |\n| **CCC** | 25 | $8.21B | 18.68% |\n| **D** | 9 | $1.93B | 4.40% |\n| **Total** | **133** | **$43.95B** | **100%** |\n\n### Key Observations:\n- **BB-rated counterparties** dominate the exposure (~56%), representing the highest tier of sub-investment-grade — these carry the lowest default risk within this cohort.\n- **CCC and D-rated counterparties** (34 entities) account for ~$10.1B (~23% of total), which warrants closer attention given their elevated default risk.\n- The **9 counterparties rated D** (in default) represent $1.93B in uncollateralized exposure — these may require immediate remediation or provisioning.\n\n> **Note:** \"Sub-investment-grade\" is defined here as ratings of BB, B, CCC, and D (i.e., below BBB-). Uncollateralized exposure is based on `is_collateralized = FALSE`. If you'd like to include partial collateralization or use net MtM exposure instead of notional, I can adjust the query.\n",
+        "correction_retries": 0,
+        "execute_sql_errors": 0,
+        "tool_calls": [
+          "cache_lookup",
+          "generate_sql",
+          "execute_sql",
+          "execute_sql",
+          "cache_write"
+        ],
+        "correct": true,
+        "correctness_note": "result set matches reference on uncollateralized_hy_exposure",
+        "agent_row_count": 1,
+        "reference_row_count": 1,
+        "strands_agent_loop_tokens": {
+          "inputTokens": 17243,
+          "outputTokens": 1445,
+          "totalTokens": 18688
+        }
+      },
+      "benchmark_warm": {
+        "latency_s": 0.17,
+        "source": "cache",
+        "match_type": "exact",
+        "similarity": 0.9999886751156737,
+        "final_answer_identical_to_cold": true,
+        "correction_retries": 0,
+        "correct": true
+      },
+      "agentcore_runtime": {
+        "cold_round_trip_s": 13.6,
+        "cold_agent_ms": 13414,
+        "cold_source": "agent",
+        "warm_round_trip_s": 0.36,
+        "warm_agent_ms": 163,
+        "warm_source": "cache",
+        "sql": "SELECT\n    SUM(notional_amount) AS uncollateralized_hy_exposure\nFROM public.counterparty_exposure\nWHERE is_collateralized = FALSE\n  AND risk_rating IN ('BB', 'B', 'CCC', 'D')\n  AND exposure_date = (SELECT MAX(exposure_date) FROM public.counterparty_exposure);",
+        "correct": true,
+        "correctness_note": "result set matches reference on uncollateralized_hy_exposure",
+        "cold_trace_id": "6b10b975592eb562675f4a48768d4486",
+        "cold_trace_spans": 33,
+        "cold_sonnet_calls": 5,
+        "cold_sonnet_input_tokens": 17086,
+        "cold_sonnet_output_tokens": 1457,
+        "cold_sonnet_call_input_tokens": [
+          2633,
+          3813,
+          3136,
+          3349,
+          4155
+        ],
+        "warm_trace_id": "6b10b9ca138202b3577dea5c0ab12118",
+        "warm_sonnet_calls": 0,
+        "warm_haiku_calls": 0,
+        "cache_entry": {
+          "key": "query:85e1cc27f3b0f45a",
+          "fields": [
+            "answer",
+            "embedding",
+            "question",
+            "result",
+            "sql",
+            "timestamp"
+          ],
+          "sql_chars": 259,
+          "result_chars": 52,
+          "answer_chars": 1182,
+          "ttl_s_at_check": 86259
+        }
+      }
+    },
+    {
+      "id": "q005",
+      "question": "Break down exposure by risk rating",
+      "category": "credit_risk",
+      "reference_sql": "SELECT risk_rating, SUM(notional_amount) AS exposure FROM public.counterparty_exposure WHERE exposure_date=(SELECT MAX(exposure_date) FROM public.counterparty_exposure) GROUP BY risk_rating",
+      "benchmark_cold": {
+        "latency_s": 18.57,
+        "source": "agent",
+        "sql": "SELECT\n    risk_rating,\n    SUM(notional_amount)                                      AS total_exposure,\n    COUNT(*)                                                  AS positions,\n    ROUND(\n        100.0 * SUM(notional_amount)\n        / SUM(SUM(notional_amount)) OVER (),\n        2\n    )                                                         AS pct_of_total,\n    SUM(CASE WHEN is_collateralized = FALSE\n             THEN notional_amount ELSE 0 END)                 AS uncollateralized_exposure,\n    COUNT(CASE WHEN is_collateralized = FALSE THEN 1 END)     AS uncollateralized_positions\nFROM public.counterparty_exposure\nWHERE exposure_date = (\n    SELECT MAX(exposure_date)\n    FROM public.counterparty_exposure\n)\nGROUP BY risk_rating\nORDER BY\n    CASE risk_rating\n        WHEN 'AAA' THEN 1\n        WHEN 'AA'  THEN 2\n        WHEN 'A'   THEN 3\n        WHEN 'BBB' THEN 4\n        WHEN 'BB'  THEN 5\n        WHEN 'B'   THEN 6\n        WHEN 'CCC' THEN 7\n        WHEN 'D'   THEN 8\n        ELSE 9\n    END\nLIMIT 1000;",
+        "all_executed_sql": [
+          "SELECT\n    risk_rating,\n    SUM(notional_amount)                                      AS total_exposure,\n    COUNT(*)                                                  AS positions,\n    ROUND(\n        100.0 * SUM(notional_amount)\n        / SUM(SUM(notional_amount)) OVER (),\n        2\n    )                                                         AS pct_of_total,\n    SUM(CASE WHEN is_collateralized = FALSE\n             THEN notional_amount ELSE 0 END)                 AS uncollateralized_exposure,\n    COUNT(CASE WHEN is_collateralized = FALSE THEN 1 END)     AS uncollateralized_positions\nFROM public.counterparty_exposure\nWHERE exposure_date = (\n    SELECT MAX(exposure_date)\n    FROM public.counterparty_exposure\n)\nGROUP BY risk_rating\nORDER BY\n    CASE risk_rating\n        WHEN 'AAA' THEN 1\n        WHEN 'AA'  THEN 2\n        WHEN 'A'   THEN 3\n        WHEN 'BBB' THEN 4\n        WHEN 'BB'  THEN 5\n        WHEN 'B'   THEN 6\n        WHEN 'CCC' THEN 7\n        WHEN 'D'   THEN 8\n        ELSE 9\n    END\nLIMIT 1000;"
+        ],
+        "final_answer": "Here's the full breakdown of exposure by risk rating as of the **latest snapshot date** (across **1,633 positions** totaling **~$410.6B**):\n\n---\n\n### 📊 Exposure by Risk Rating\n\n| Risk Rating | Total Exposure | Positions | % of Total | Uncollateralized Exposure | Uncoll. Positions |\n|---|---|---|---|---|---|\n| **AAA** | $23.1B | 82 | 5.62% | $10.3B | 41 |\n| **AA** | $60.4B | 259 | 14.71% | $24.0B | 103 |\n| **A** | $103.8B | 410 | 25.28% | $41.5B | 167 |\n| **BBB** | $109.4B | 438 | 26.65% | $43.6B | 176 |\n| **BB** | $60.8B | 238 | 14.81% | $24.6B | 95 |\n| **B** | $27.3B | 106 | 6.65% | $9.2B | 36 |\n| **CCC** | $18.9B | 73 | 4.61% | $8.2B | 31 |\n| **D** | $6.8B | 27 | 1.67% | $1.9B | 9 |\n\n---\n\n### 🔑 Key Takeaways\n\n| Bucket | Total Exposure | % of Total |\n|---|---|---|\n| 🟢 **Investment Grade** (AAA–BBB) | ~$296.7B | **72.3%** |\n| 🔴 **High Yield / Distressed** (BB–D) | ~$113.9B | **27.7%** |\n\n- **BBB is the single largest bucket** at 26.65% ($109.4B, 438 positions) — the lowest rung of investment grade, worth monitoring for potential downgrades.\n- **A-rated** positions are a close second at 25.28% ($103.8B).\n- **Uncollateralized exposure** is notably high within each band — for example, ~$43.6B of BBB exposure and ~$41.5B of A-rated exposure are uncollateralized, representing meaningful credit risk.\n- **D-rated** (defaulted) exposure is the smallest at $6.8B but carries 9 uncollateralized positions (~$1.9B) with no protection.\n\nWould you like to drill further into any specific rating band, compare trends over time, or filter by counterparty or sector?\n",
+        "correction_retries": 0,
+        "execute_sql_errors": 0,
+        "tool_calls": [
+          "cache_lookup",
+          "generate_sql",
+          "execute_sql",
+          "cache_write"
+        ],
+        "correct": true,
+        "correctness_note": "result set matches reference on risk_rating, exposure",
+        "agent_row_count": 8,
+        "reference_row_count": 8,
+        "strands_agent_loop_tokens": {
+          "inputTokens": 15714,
+          "outputTokens": 2354,
+          "totalTokens": 18068
+        }
+      },
+      "benchmark_warm": {
+        "latency_s": 0.16,
+        "source": "cache",
+        "match_type": "exact",
+        "similarity": 0.9999885559054746,
+        "final_answer_identical_to_cold": true,
+        "correction_retries": 0,
+        "correct": true
+      },
+      "agentcore_runtime": {
+        "cold_round_trip_s": 19.46,
+        "cold_agent_ms": 19280,
+        "cold_source": "agent",
+        "warm_round_trip_s": 0.37,
+        "warm_agent_ms": 187,
+        "warm_source": "cache",
+        "sql": "SELECT\n    risk_rating,\n    SUM(notional_amount)                                      AS total_exposure,\n    COUNT(*)                                                  AS positions,\n    ROUND(\n        100.0 * SUM(notional_amount)\n        / SUM(SUM(notional_amount)) OVER (),\n        2\n    )                                                         AS pct_of_total,\n    SUM(CASE WHEN is_collateralized = FALSE\n             THEN notional_amount ELSE 0 END)                 AS uncollateralized_exposure,\n    COUNT(CASE WHEN is_collateralized = FALSE THEN 1 END)     AS uncollateralized_positions\nFROM public.counterparty_exposure\nWHERE exposure_date = (\n    SELECT MAX(exposure_date)\n    FROM public.counterparty_exposure\n)\nGROUP BY risk_rating\nORDER BY\n    CASE risk_rating\n        WHEN 'AAA' THEN 1\n        WHEN 'AA'  THEN 2\n        WHEN 'A'   THEN 3\n        WHEN 'BBB' THEN 4\n        WHEN 'BB'  THEN 5\n        WHEN 'B'   THEN 6\n        WHEN 'CCC' THEN 7\n        WHEN 'D'   THEN 8\n        ELSE 9\n    END\nLIMIT 1000;",
+        "correct": true,
+        "correctness_note": "result set matches reference on risk_rating, exposure",
+        "cold_trace_id": "6b10b98326df50be1920ec8908805ebc",
+        "cold_trace_spans": 32,
+        "cold_sonnet_calls": 5,
+        "cold_sonnet_input_tokens": 18974,
+        "cold_sonnet_output_tokens": 2754,
+        "cold_sonnet_call_input_tokens": [
+          2619,
+          3240,
+          3294,
+          4303,
+          5518
+        ],
+        "warm_trace_id": "6b10b9ca026e5f552f94bed64927a322",
+        "warm_sonnet_calls": 0,
+        "warm_haiku_calls": 0,
+        "cache_entry": {
+          "key": "query:cf97d745b6447730",
+          "fields": [
+            "answer",
+            "embedding",
+            "question",
+            "result",
+            "sql",
+            "timestamp"
+          ],
+          "sql_chars": 1012,
+          "result_chars": 1457,
+          "answer_chars": 1635,
+          "ttl_s_at_check": 86279
+        }
+      }
+    },
+    {
+      "id": "q006",
+      "question": "Which active counterparties are rated below investment grade?",
+      "category": "credit_risk",
+      "reference_sql": "SELECT legal_name, credit_rating FROM public.counterparties WHERE is_active=TRUE AND credit_rating IN ('BB','B','CCC','D')",
+      "benchmark_cold": {
+        "latency_s": 15.0,
+        "source": "agent",
+        "sql": "SELECT\n    counterparty_id,\n    legal_name,\n    sector,\n    region,\n    credit_rating,\n    onboarding_date\nFROM public.counterparties\nWHERE is_active = TRUE\n  AND credit_rating IN ('BB', 'B', 'CCC', 'D')\nORDER BY credit_rating, legal_name\nLIMIT 1000;",
+        "all_executed_sql": [
+          "SELECT\n    counterparty_id,\n    legal_name,\n    sector,\n    region,\n    credit_rating,\n    onboarding_date\nFROM public.counterparties\nWHERE is_active = TRUE\n  AND credit_rating IN ('BB', 'B', 'CCC', 'D')\nORDER BY credit_rating, legal_name\nLIMIT 1000;"
+        ],
+        "final_answer": "Here is a summary of the **38 active counterparties rated below investment grade**, grouped by rating:\n\n---\n\n### 📊 Summary by Credit Rating\n\n| Rating | # of Counterparties | Description |\n|--------|-------------------|-------------|\n| **BB** | 19 | Speculative — highest sub-IG tier |\n| **B** | 11 | Highly speculative |\n| **CCC** | 5 | Substantial credit risk |\n| **D** | 3 | In default |\n\n---\n\n### 🔴 D-Rated (Defaulted) — Highest Risk\n| Legal Name | Sector | Region | Onboarded |\n|---|---|---|---|\n| Cardinal Partners LLC | Banking | APAC | 2024-09-21 |\n| Pacific Asset Management | Corporate | APAC | 2025-01-10 |\n| Pacific Bank plc | Corporate | LATAM | 2025-03-06 |\n\n---\n\n### 🟠 CCC-Rated — Substantial Risk\n| Legal Name | Sector | Region | Onboarded |\n|---|---|---|---|\n| Atlas Holdings | Hedge Fund | AMER | 2023-09-21 |\n| Cardinal Capital Group | Corporate | APAC | 2023-03-26 |\n| Sterling Capital Group | Corporate | LATAM | 2023-06-14 |\n| Sterling Finanz AG | Corporate | EMEA | 2026-03-09 |\n| Summit Bank plc | Asset Manager | AMER | 2024-06-10 |\n\n---\n\n### 🟡 B-Rated — Highly Speculative (11 counterparties)\nIncludes entities such as *Atlas Partners LLC*, *Harbor Holdings*, *Meridian Partners LLC*, *Nordic Holdings*, and *Pacific Finanz AG* across LATAM, APAC, AMER, and EMEA.\n\n---\n\n### 🟢 BB-Rated — Speculative (19 counterparties)\nIncludes entities such as *Cardinal Asset Management*, *Deutsche Securities Ltd*, *Nordic Bank plc*, *Sterling Asset Management*, and *Vertex Investments* across all regions.\n\n---\n\n### Key Observations:\n- **3 counterparties are in default (D)** — these warrant immediate attention for credit risk management.\n- **EMEA** has the highest concentration of below-IG counterparties.\n- **Corporate** is the most common sector among these counterparties.\n- The filter applied was `is_active = TRUE` — if you'd like to see all counterparties regardless of active status, I can adjust the query.\n",
+        "correction_retries": 0,
+        "execute_sql_errors": 0,
+        "tool_calls": [
+          "cache_lookup",
+          "generate_sql",
+          "execute_sql",
+          "cache_write"
+        ],
+        "correct": true,
+        "correctness_note": "result set matches reference on legal_name, credit_rating",
+        "agent_row_count": 38,
+        "reference_row_count": 38,
+        "strands_agent_loop_tokens": {
+          "inputTokens": 18928,
+          "outputTokens": 1394,
+          "totalTokens": 20322
+        }
+      },
+      "benchmark_warm": {
+        "latency_s": 0.19,
+        "source": "cache",
+        "match_type": "exact",
+        "similarity": 0.9999886751156737,
+        "final_answer_identical_to_cold": true,
+        "correction_retries": 0,
+        "correct": true
+      },
+      "agentcore_runtime": {
+        "cold_round_trip_s": 16.62,
+        "cold_agent_ms": 16319,
+        "cold_source": "agent",
+        "warm_round_trip_s": 0.51,
+        "warm_agent_ms": 166,
+        "warm_source": "cache",
+        "sql": "SELECT\n    counterparty_id,\n    legal_name,\n    sector,\n    region,\n    credit_rating,\n    onboarding_date\nFROM public.counterparties\nWHERE is_active = TRUE\n  AND credit_rating IN ('BB', 'B', 'CCC', 'D')\nORDER BY credit_rating, legal_name\nLIMIT 1000;",
+        "correct": true,
+        "correctness_note": "result set matches reference on legal_name, credit_rating",
+        "cold_trace_id": "6b10b9970666d200452b3b1b198fc4ff",
+        "cold_trace_spans": 32,
+        "cold_sonnet_calls": 5,
+        "cold_sonnet_input_tokens": 23433,
+        "cold_sonnet_output_tokens": 1607,
+        "cold_sonnet_call_input_tokens": [
+          2624,
+          4508,
+          3039,
+          6383,
+          6879
+        ],
+        "warm_trace_id": "6b10b9cb416d77327c7bba9a1cc6fedb",
+        "warm_sonnet_calls": 0,
+        "warm_haiku_calls": 0,
+        "cache_entry": {
+          "key": "query:dfdfc3f73c84a77d",
+          "fields": [
+            "answer",
+            "embedding",
+            "question",
+            "result",
+            "sql",
+            "timestamp"
+          ],
+          "sql_chars": 250,
+          "result_chars": 389,
+          "answer_chars": 2180,
+          "ttl_s_at_check": 86296
+        }
+      }
+    },
+    {
+      "id": "q007",
+      "question": "What is the net mark-to-market by desk?",
+      "category": "portfolios",
+      "reference_sql": "SELECT p.desk, SUM(t.mark_to_market) AS net_mtm, COUNT(*) AS live_trades FROM public.trades t JOIN public.portfolios p ON t.portfolio_id=p.portfolio_id WHERE t.status='live' GROUP BY p.desk",
+      "benchmark_cold": {
+        "latency_s": 11.29,
+        "source": "agent",
+        "sql": "SELECT\n    p.desk,\n    SUM(t.mark_to_market) AS net_mtm,\n    COUNT(t.trade_id)     AS live_trades\nFROM public.trades t\nJOIN public.portfolios p\n    ON t.portfolio_id = p.portfolio_id\nWHERE t.status = 'live'\nGROUP BY p.desk\nORDER BY net_mtm DESC\nLIMIT 1000;",
+        "all_executed_sql": [
+          "SELECT\n    p.desk,\n    SUM(t.mark_to_market) AS net_mtm,\n    COUNT(t.trade_id)     AS live_trades\nFROM public.trades t\nJOIN public.portfolios p\n    ON t.portfolio_id = p.portfolio_id\nWHERE t.status = 'live'\nGROUP BY p.desk\nORDER BY net_mtm DESC\nLIMIT 1000;"
+        ],
+        "final_answer": "Here is the **Net Mark-to-Market (MTM) by Desk** across all 3,066 live trades:\n\n| Desk | Net MTM | Live Trades |\n|----------|----------------|-------------|\n| **FX** | +$26,251,550.51 | 471 |\n| **Repo** | +$20,472,632.26 | 685 |\n| **Credit** | -$16,203,043.32 | 522 |\n| **Rates** | -$50,948,431.53 | 600 |\n| **Equities** | -$112,286,005.92 | 788 |\n\n### Key Takeaways:\n- ✅ **Positive MTM Desks:** FX (+$26.3M) and Repo (+$20.5M) are the only profitable desks on a mark-to-market basis.\n- ❌ **Negative MTM Desks:** Equities (-$112.3M) is the largest drag, followed by Rates (-$50.9M) and Credit (-$16.2M).\n- 📊 **Overall Net MTM:** The firm-wide net position is approximately **-$132.7M**, heavily driven by the Equities desk.\n\n> **Note:** This aggregation is filtered to **live trades only**. I can remove that filter or apply additional filters (e.g., by currency, counterparty, or date range) if needed.\n",
+        "correction_retries": 0,
+        "execute_sql_errors": 0,
+        "tool_calls": [
+          "cache_lookup",
+          "generate_sql",
+          "execute_sql",
+          "cache_write"
+        ],
+        "correct": true,
+        "correctness_note": "result set matches reference on desk, net_mtm, live_trades",
+        "agent_row_count": 5,
+        "reference_row_count": 5,
+        "strands_agent_loop_tokens": {
+          "inputTokens": 13053,
+          "outputTokens": 1180,
+          "totalTokens": 14233
+        }
+      },
+      "benchmark_warm": {
+        "latency_s": 0.16,
+        "source": "cache",
+        "match_type": "exact",
+        "similarity": 0.9999885559082031,
+        "final_answer_identical_to_cold": true,
+        "correction_retries": 0,
+        "correct": true
+      },
+      "agentcore_runtime": {
+        "cold_round_trip_s": 11.99,
+        "cold_agent_ms": 11779,
+        "cold_source": "agent",
+        "warm_round_trip_s": 0.51,
+        "warm_agent_ms": 228,
+        "warm_source": "cache",
+        "sql": "SELECT\n    p.desk,\n    SUM(t.mark_to_market) AS net_mtm,\n    COUNT(t.trade_id)     AS live_trade_count\nFROM public.trades t\nJOIN public.portfolios p\n    ON t.portfolio_id = p.portfolio_id\nWHERE t.status = 'live'\nGROUP BY p.desk\nORDER BY net_mtm DESC\nLIMIT 1000;",
+        "correct": true,
+        "correctness_note": "result set matches reference on desk, net_mtm, live_trades",
+        "cold_trace_id": "6b10b9a879783a40307ab95600755b15",
+        "cold_trace_spans": 32,
+        "cold_sonnet_calls": 5,
+        "cold_sonnet_input_tokens": 15790,
+        "cold_sonnet_output_tokens": 1354,
+        "cold_sonnet_call_input_tokens": [
+          2625,
+          2643,
+          3073,
+          3441,
+          4008
+        ],
+        "warm_trace_id": "6b10b9cc31b5effc1d5cb24d38a018f5",
+        "warm_sonnet_calls": 0,
+        "warm_haiku_calls": 0,
+        "cache_entry": {
+          "key": "query:d3efd5a9c27c2e5e",
+          "fields": [
+            "answer",
+            "embedding",
+            "question",
+            "result",
+            "sql",
+            "timestamp"
+          ],
+          "sql_chars": 261,
+          "result_chars": 354,
+          "answer_chars": 881,
+          "ttl_s_at_check": 86309
+        }
+      }
+    },
+    {
+      "id": "q008",
+      "question": "Which live trades mature in the next 90 days?",
+      "category": "trades",
+      "reference_sql": "SELECT trade_id FROM public.trades WHERE status='live' AND maturity_date >= CURRENT_DATE AND maturity_date <= CURRENT_DATE + INTERVAL '90 days'",
+      "benchmark_cold": {
+        "latency_s": 14.83,
+        "source": "agent",
+        "sql": "SELECT\n    t.trade_id,\n    t.portfolio_id,\n    t.counterparty_id,\n    t.trade_date,\n    t.maturity_date,\n    t.asset_class,\n    t.notional,\n    t.currency,\n    t.mark_to_market,\n    t.status\nFROM public.trades t\nWHERE t.status = 'live'\n  AND t.maturity_date >= CURRENT_DATE\n  AND t.maturity_date <= CURRENT_DATE + INTERVAL '90 days'\nORDER BY t.maturity_date ASC\nLIMIT 1000;",
+        "all_executed_sql": [
+          "SELECT\n    t.trade_id,\n    t.portfolio_id,\n    t.counterparty_id,\n    t.trade_date,\n    t.maturity_date,\n    t.asset_class,\n    t.notional,\n    t.currency,\n    t.mark_to_market,\n    t.status\nFROM public.trades t\nWHERE t.status = 'live'\n  AND t.maturity_date >= CURRENT_DATE\n  AND t.maturity_date <= CURRENT_DATE + INTERVAL '90 days'\nORDER BY t.maturity_date ASC\nLIMIT 1000;"
+        ],
+        "final_answer": "Here's a summary of the results:\n\n---\n\n## 📅 Live Trades Maturing in the Next 90 Days\n\n**Total:** **72 live trades** are set to mature within the next 90 days.\n\n### Breakdown by Asset Class\n| Asset Class | Count |\n|---|---|\n| Equity Option | ~25 |\n| Interest Rate Swap | ~19 |\n| Repo | ~16 |\n| Credit Default Swap | ~9 |\n| FX Forward | ~8 |\n\n### Key Highlights\n\n- **Earliest maturity:** 3 Dec 2026 — two trades (an **Interest Rate Swap** in GBP with notional ~£76.2M and an **Equity Option** in USD with notional ~$187M)\n- **Latest in window:** 2 Mar 2027\n- **Currencies covered:** GBP, USD, EUR, JPY\n- **MtM range:** From **-$4.88M** (IRS, USD) to **+$4.99M** (FX Forward, JPY)\n- Trades are ordered by **soonest maturity first**, helping prioritise rollover or settlement decisions\n\n### Notable Near-Term Maturities (December 2026)\n| Maturity Date | Asset Class | Currency | Notional | MtM |\n|---|---|---|---|---|\n| 03 Dec 2026 | Interest Rate Swap | GBP | 76.2M | +1.55M |\n| 03 Dec 2026 | Equity Option | USD | 187.1M | +3.53M |\n| 06 Dec 2026 | Equity Option | GBP | 52.9M | -3.21M |\n| 08 Dec 2026 | Credit Default Swap | USD | 226.7M | +4.31M |\n| 09 Dec 2026 | FX Forward | GBP | 86.9M | +3.29M |\n\n---\n\nWould you like to filter further by asset class, currency, portfolio, or counterparty?\n",
+        "correction_retries": 0,
+        "execute_sql_errors": 0,
+        "tool_calls": [
+          "cache_lookup",
+          "generate_sql",
+          "execute_sql",
+          "cache_write"
+        ],
+        "correct": true,
+        "correctness_note": "result set matches reference on trade_id",
+        "agent_row_count": 72,
+        "reference_row_count": 72,
+        "strands_agent_loop_tokens": {
+          "inputTokens": 37661,
+          "outputTokens": 1337,
+          "totalTokens": 38998
+        }
+      },
+      "benchmark_warm": {
+        "latency_s": 0.16,
+        "source": "cache",
+        "match_type": "exact",
+        "similarity": 0.9999885559082031,
+        "final_answer_identical_to_cold": true,
+        "correction_retries": 0,
+        "correct": true
+      },
+      "agentcore_runtime": {
+        "cold_round_trip_s": 17.63,
+        "cold_agent_ms": 17378,
+        "cold_source": "agent",
+        "warm_round_trip_s": 0.37,
+        "warm_agent_ms": 153,
+        "warm_source": "cache",
+        "sql": "SELECT\n    t.trade_id,\n    t.portfolio_id,\n    t.counterparty_id,\n    t.trade_date,\n    t.maturity_date,\n    t.asset_class,\n    t.notional,\n    t.currency,\n    t.mark_to_market,\n    t.status\nFROM public.trades t\nWHERE t.status = 'live'\n  AND t.maturity_date >= CURRENT_DATE\n  AND t.maturity_date <= CURRENT_DATE + INTERVAL '90 days'\nORDER BY t.maturity_date ASC\nLIMIT 1000;",
+        "correct": true,
+        "correctness_note": "result set matches reference on trade_id",
+        "cold_trace_id": "6b10b9b53fdc60483c1af96259406ea2",
+        "cold_trace_spans": 32,
+        "cold_sonnet_calls": 5,
+        "cold_sonnet_input_tokens": 40320,
+        "cold_sonnet_output_tokens": 1623,
+        "cold_sonnet_call_input_tokens": [
+          2625,
+          2650,
+          3115,
+          15713,
+          16217
+        ],
+        "warm_trace_id": "6b10b9cd54f8a89b1441ee571d600ba6",
+        "warm_sonnet_calls": 0,
+        "warm_haiku_calls": 0,
+        "cache_entry": {
+          "key": "query:da482266cb8a7298",
+          "fields": [
+            "answer",
+            "embedding",
+            "question",
+            "result",
+            "sql",
+            "timestamp"
+          ],
+          "sql_chars": 373,
+          "result_chars": 189,
+          "answer_chars": 1399,
+          "ttl_s_at_check": 86327
+        }
+      }
+    }
+  ]
+}
