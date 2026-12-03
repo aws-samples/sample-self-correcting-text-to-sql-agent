@@ -535,7 +535,10 @@ Resources:
           Value: !Ref DatabaseEngine
 
   # ---------------------------------------------------------------------------
-  # IAM ROLE - Agent Execution Role (for AgentCore Runtime / Lambda)
+  # IAM ROLE - Agent Execution Role (for running the agent in your own Lambda function)
+  # AgentCore Runtime uses AgentRuntimeRole and the Knowledge Base uses
+  # KnowledgeBaseRole, so only Lambda is trusted here. The conditions limit the
+  # trust to Lambda functions in this account (confused-deputy protection).
   # ---------------------------------------------------------------------------
   AgentExecutionRole:
     Type: AWS::IAM::Role
@@ -546,10 +549,13 @@ Resources:
         Statement:
           - Effect: Allow
             Principal:
-              Service:
-                - lambda.amazonaws.com
-                - bedrock.amazonaws.com
+              Service: lambda.amazonaws.com
             Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+              ArnLike:
+                aws:SourceArn: !Sub arn:aws:lambda:${AWS::Region}:${AWS::AccountId}:function:*
       ManagedPolicyArns:
         - arn:aws:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole
       Policies:
@@ -639,6 +645,58 @@ Resources:
   # The runtime itself is created by scripts/deploy_agentcore.py, because it
   # needs the container image to exist in ECR first.
   # ---------------------------------------------------------------------------
+  AgentImageEncryptionKey:
+    Type: AWS::KMS::Key
+    Condition: UseAgentCore
+    Properties:
+      Description: !Sub CMK for ${ProjectName} ECR repository encryption
+      EnableKeyRotation: true
+      KeyPolicy:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: AllowRootKeyAdministration
+            Effect: Allow
+            Principal:
+              AWS: !Sub arn:aws:iam::${AWS::AccountId}:root
+            Action:
+              - kms:Create*
+              - kms:Describe*
+              - kms:Enable*
+              - kms:List*
+              - kms:Put*
+              - kms:Update*
+              - kms:Revoke*
+              - kms:Disable*
+              - kms:Get*
+              - kms:TagResource
+              - kms:UntagResource
+              - kms:ScheduleKeyDeletion
+              - kms:CancelKeyDeletion
+              - kms:CreateAlias
+              - kms:UpdateAlias
+              - kms:DeleteAlias
+            Resource: '*'
+          - Sid: AllowECRUse
+            Effect: Allow
+            Principal:
+              AWS: !Sub arn:aws:iam::${AWS::AccountId}:root
+            Action:
+              - kms:Encrypt
+              - kms:Decrypt
+              - kms:ReEncrypt*
+              - kms:GenerateDataKey*
+              - kms:DescribeKey
+              - kms:CreateGrant
+            Resource: '*'
+            Condition:
+              StringEquals:
+                kms:ViaService: !Sub ecr.${AWS::Region}.amazonaws.com
+      Tags:
+        - Key: Project
+          Value: !Ref ProjectName
+        - Key: Environment
+          Value: !Ref Environment
+
   AgentImageRepository:
     Type: AWS::ECR::Repository
     Condition: UseAgentCore
@@ -648,7 +706,8 @@ Resources:
         ScanOnPush: true
       ImageTagMutability: MUTABLE
       EncryptionConfiguration:
-        EncryptionType: AES256
+        EncryptionType: KMS
+        KmsKey: !GetAtt AgentImageEncryptionKey.Arn
       EmptyOnDelete: true
       Tags:
         - Key: Project
@@ -749,6 +808,13 @@ Resources:
                 Effect: Allow
                 Action: ecr:GetAuthorizationToken
                 Resource: "*"
+              - Sid: ECRImageDecrypt
+                Effect: Allow
+                Action: kms:Decrypt
+                Resource: !GetAtt AgentImageEncryptionKey.Arn
+                Condition:
+                  StringEquals:
+                    kms:ViaService: !Sub ecr.${AWS::Region}.amazonaws.com
               - Effect: Allow
                 Action:
                   - logs:DescribeLogStreams
@@ -874,7 +940,7 @@ Outputs:
     Value: "6379"
 
   AgentExecutionRoleArn:
-    Description: IAM role ARN for agent execution (use in AgentCore Runtime or Lambda config)
+    Description: IAM role ARN for running the agent in your own Lambda function (AgentCore Runtime uses AgentRuntimeRole)
     Value: !GetAtt AgentExecutionRole.Arn
     Export:
       Name: !Sub ${ProjectName}-agent-role-arn
